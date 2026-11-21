@@ -900,7 +900,6 @@ function InstallButton({ className = "tb-btn", label = "Install app" }) {
   }, []);
   if (isStandalone()) return null;
   const ios = isIOS();
-  if (!deferredInstall && !ios) return null;
   async function install() {
     if (deferredInstall) {
       deferredInstall.prompt();
@@ -923,11 +922,19 @@ function InstallButton({ className = "tb-btn", label = "Install app" }) {
           <div className="install-card" onClick={(e) => e.stopPropagation()}>
             <JobflowLogo size={48} />
             <h3>Install Jobflow</h3>
-            <ol>
-              <li>Tap the <b>Share</b> button in Safari (the square with an arrow).</li>
-              <li>Scroll down and tap <b>Add to Home Screen</b>.</li>
-              <li>Tap <b>Add</b>. Jobflow appears on your home screen like a normal app.</li>
-            </ol>
+            {ios ? (
+              <ol>
+                <li>Open this page in <b>Safari</b>.</li>
+                <li>Tap the <b>Share</b> button (the square with an arrow).</li>
+                <li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+              </ol>
+            ) : (
+              <ol>
+                <li>Open this page in <b>Chrome</b> (or Edge / Samsung Internet).</li>
+                <li>Tap the browser menu <b>⋮</b> at the top right (on a computer, the install icon in the address bar).</li>
+                <li>Tap <b>Install app</b> or <b>Add to Home screen</b>, then <b>Install</b>.</li>
+              </ol>
+            )}
             <button className="btn btn-primary" onClick={() => setHelp(false)}>
               Got it
             </button>
