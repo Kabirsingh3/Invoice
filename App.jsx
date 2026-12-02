@@ -30,6 +30,11 @@ function nextNumber(company, type) {
   const prefix = type === "quote" ? "QUO" : "INV";
   return prefix + "-" + String(n || 1).padStart(4, "0");
 }
+// Company registration number, shown on quotes & invoices when switched on in Settings.
+function regNumberLine(company) {
+  return company && company.show_reg_number && (company.reg_number || "").trim() ? `Reg. No. ${company.reg_number.trim()}` : "";
+}
+
 function bankDetailsLines(company) {
   const rows = [
     ["Account Holder", company.bank_account_holder],
@@ -106,7 +111,7 @@ function downloadPdf(doc, company) {
     pdf.setFontSize(9.5);
     pdf.setTextColor(...INK_SOFT);
     const addrLines = pdf.splitTextToSize(
-      [company.address, company.email, company.phone].filter(Boolean).join("\n"),
+      [company.address, company.email, company.phone, regNumberLine(company)].filter(Boolean).join("\n"),
       260
     );
     pdf.text(addrLines, marginX, nameY + 18);
@@ -1478,6 +1483,8 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
   const [bankAccountType, setBankAccountType] = useState(company.bank_account_type || "");
   const [bankBranchCode, setBankBranchCode] = useState(company.bank_branch_code || "");
   const [bankAccountNumber, setBankAccountNumber] = useState(company.bank_account_number || "");
+  const [regNumber, setRegNumber] = useState(company.reg_number || "");
+  const [showReg, setShowReg] = useState(!!company.show_reg_number);
   const [saving, setSaving] = useState(false);
 
   async function save() {
@@ -1494,14 +1501,20 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
         bank_name: bankName.trim(),
         bank_account_type: bankAccountType.trim(),
         bank_branch_code: bankBranchCode.trim(),
-        bank_account_number: bankAccountNumber.trim()
+        bank_account_number: bankAccountNumber.trim(),
+        reg_number: regNumber.trim(),
+        show_reg_number: showReg
       })
       .eq("id", company.id)
       .select()
       .single();
     setSaving(false);
     if (error) {
-      alert("Couldn't save: " + error.message);
+      alert(
+        "Couldn't save: " +
+          error.message +
+          (/reg_number/.test(error.message) ? "\n\nRun the company registration SQL in Supabase first." : "")
+      );
       return;
     }
     onSaved(data);
@@ -1532,6 +1545,30 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
             <label>Phone</label>
             <input value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
+        </div>
+        <div className="form-section reg-box">
+          <div className="switch-row">
+            <div>
+              <div className="switch-title">Company registration number</div>
+              <div className="hint" style={{ margin: 0 }}>Show it on quotes and invoices</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showReg}
+              aria-label="Show company registration number on quotes and invoices"
+              className={`switch${showReg ? " on" : ""}`}
+              onClick={() => setShowReg((v) => !v)}
+            >
+              <span />
+            </button>
+          </div>
+          {showReg && (
+            <div className="field" style={{ margin: "14px 0 0" }}>
+              <label>Registration number</label>
+              <input value={regNumber} onChange={(e) => setRegNumber(e.target.value)} placeholder="e.g. 2026/822006/07" />
+            </div>
+          )}
         </div>
         <h3 style={{ fontSize: "12.5px", textTransform: "uppercase", letterSpacing: "0.5px", color: "var(--ink-soft)", margin: "22px 0 12px", fontWeight: 600 }}>
           Banking details (shown on every quote &amp; invoice)
@@ -1998,6 +2035,7 @@ function DocumentView({ company, doc, onBack, onLogout, onEdit, onEditDoc, onCha
                 {company.address}
                 {company.email ? "\n" + company.email : ""}
                 {company.phone ? "\n" + company.phone : ""}
+                {regNumberLine(company) ? "\n" + regNumberLine(company) : ""}
               </p>
             </div>
             <div>

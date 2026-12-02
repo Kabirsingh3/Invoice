@@ -390,3 +390,12 @@ body{overflow-x:clip;}
 .install-card ol{margin:0 0 6px;padding-left:20px;font-size:14.5px;line-height:1.55;align-self:stretch;}
 .install-card .btn{width:100%;}
 @media(max-width:640px){.topbar-actions .install-label{display:none;}}
+
+/* ---------- Toggle switch (Settings) ---------- */
+.reg-box{margin:18px 0 4px;}
+.switch-row{display:flex;align-items:center;justify-content:space-between;gap:14px;}
+.switch-title{font-weight:600;font-size:15px;}
+.switch{position:relative;width:52px;height:30px;flex-shrink:0;border-radius:999px;border:none;background:var(--line-strong);padding:0;transition:background .2s ease;}
+.switch span{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s ease;}
+.switch.on{background:linear-gradient(90deg,#FFC300,#FF8A00);}
+.switch.on span{transform:translateX(22px);}

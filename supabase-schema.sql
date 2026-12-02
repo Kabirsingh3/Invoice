@@ -201,3 +201,9 @@ create policy "public insert retainers" on retainers for insert with check (true
 create policy "public update retainers" on retainers for update using (true);
 create policy "public delete retainers" on retainers for delete using (true);
 grant select, insert, update, delete on retainers to anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- MIGRATION: Company registration number, with an on/off switch in
+-- Settings for showing it on quotes & invoices. Safe to run multiple times.
+-- ---------------------------------------------------------------------
+alter table companies add column if not exists reg_number text default '', add column if not exists show_reg_number boolean not null default false;
