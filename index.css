@@ -399,3 +399,8 @@ body{overflow-x:clip;}
 .switch span{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s ease;}
 .switch.on{background:linear-gradient(90deg,#FFC300,#FF8A00);}
 .switch.on span{transform:translateX(22px);}
+
+/* Password show/hide */
+.pw-wrap{position:relative;}
+.pw-wrap input{padding-right:68px !important;}
+.pw-eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:none;background:var(--paper-alt);color:var(--ink-soft);font-size:13px;font-weight:600;padding:6px 10px;border-radius:6px;}

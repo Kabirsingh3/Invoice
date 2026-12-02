@@ -1374,6 +1374,7 @@ function Setup({ which, existingUsernames, onCreated }) {
 function Login({ companies, technicians, onLoggedIn }) {
   const [picked, setPicked] = useState(null);
   const [role, setRole] = useState("admin");
+  const [showPw, setShowPw] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -1401,12 +1402,16 @@ function Login({ companies, technicians, onLoggedIn }) {
   }
 
   function submit() {
-    const u = username.trim();
-    const match = technicians.find((t) => t.company_id === picked.id && t.username === u && t.password === password);
+    // Usernames ignore capitals and spaces (phones often capitalise the first
+    // letter). Passwords must match, but a stray space at the end is ignored.
+    const u = username.trim().toLowerCase();
+    const sameUser = (x) => (x || "").trim().toLowerCase() === u;
+    const samePw = (x) => (x || "") === password || (x || "").trim() === password.trim();
+    const match = technicians.find((t) => t.company_id === picked.id && sameUser(t.username) && samePw(t.password));
     const matchRole = match ? userRole(match) : null;
     if (role === "admin") {
       // The company's main login is always the super admin.
-      if (u === picked.username && password === picked.password) {
+      if (sameUser(picked.username) && samePw(picked.password)) {
         onLoggedIn({ role: "admin", superAdmin: true, company: picked, user: null });
         return;
       }
@@ -1441,16 +1446,32 @@ function Login({ companies, technicians, onLoggedIn }) {
           </div>
           <div className="field">
             <label>Username</label>
-            <input value={username} onChange={(e) => setUsername(e.target.value)} />
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoComplete="username"
+            />
           </div>
           <div className="field">
             <label>Password</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && submit()}
-            />
+            <div className="pw-wrap">
+              <input
+                type={showPw ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && submit()}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete="current-password"
+              />
+              <button type="button" className="pw-eye" onClick={() => setShowPw((v) => !v)}>
+                {showPw ? "Hide" : "Show"}
+              </button>
+            </div>
           </div>
           {error && <div className="error-msg">{error}</div>}
           <button className="btn btn-primary" style={{ width: "100%" }} onClick={submit}>
