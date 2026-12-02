@@ -212,3 +212,9 @@ alter table companies add column if not exists reg_number text default '', add c
 -- MIGRATION: Company tagline shown under the name on the PDF header.
 -- ---------------------------------------------------------------------
 alter table companies add column if not exists tagline text default '';
+
+-- ---------------------------------------------------------------------
+-- MIGRATION: Company website, with an on/off switch for showing it on
+-- quotes, invoices and job cards. Safe to run multiple times.
+-- ---------------------------------------------------------------------
+alter table companies add column if not exists website text default '', add column if not exists show_website boolean not null default false;

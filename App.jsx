@@ -35,6 +35,12 @@ function regNumberLine(company) {
   return company && company.show_reg_number && (company.reg_number || "").trim() ? `Reg. No. ${company.reg_number.trim()}` : "";
 }
 
+// Company website, shown on quotes, invoices & job cards when switched on in Settings.
+function websiteLine(company) {
+  const w = (company && company.show_website && (company.website || "").trim()) || "";
+  return w.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+}
+
 function bankDetailsLines(company) {
   const rows = [
     ["Account Holder", company.bank_account_holder],
@@ -116,7 +122,9 @@ function drawBrandHeader(pdf, company, title, meta) {
   const tagline = (company.tagline || "").trim();
   const contact = [
     company.address,
-    [company.phone, company.email].filter(Boolean).join("  ·  "),
+    company.phone,
+    company.email,
+    websiteLine(company),
     regNumberLine(company)
   ].filter(Boolean);
   pdf.setFont("helvetica", "normal");
@@ -1551,6 +1559,8 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
   const [bankAccountNumber, setBankAccountNumber] = useState(company.bank_account_number || "");
   const [regNumber, setRegNumber] = useState(company.reg_number || "");
   const [tagline, setTagline] = useState(company.tagline || "");
+  const [website, setWebsite] = useState(company.website || "");
+  const [showWebsite, setShowWebsite] = useState(!!company.show_website);
   const [showReg, setShowReg] = useState(!!company.show_reg_number);
   const [saving, setSaving] = useState(false);
 
@@ -1573,7 +1583,8 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
         show_reg_number: showReg,
         // Only sent once the tagline column exists (or a tagline is typed), so
         // Settings keeps saving before the SQL has been run.
-        ...("tagline" in company || tagline.trim() ? { tagline: tagline.trim() } : {})
+        ...("tagline" in company || tagline.trim() ? { tagline: tagline.trim() } : {}),
+        ...("website" in company || website.trim() || showWebsite ? { website: website.trim(), show_website: showWebsite } : {})
       })
       .eq("id", company.id)
       .select()
@@ -1583,7 +1594,7 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
       alert(
         "Couldn't save: " +
           error.message +
-          (/reg_number|tagline/.test(error.message) ? "\n\nRun the latest SQL in Supabase first." : "")
+          (/reg_number|tagline|website/.test(error.message) ? "\n\nRun the latest SQL in Supabase first." : "")
       );
       return;
     }
@@ -1641,6 +1652,37 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
             <div className="field" style={{ margin: "14px 0 0" }}>
               <label>Registration number</label>
               <input value={regNumber} onChange={(e) => setRegNumber(e.target.value)} placeholder="e.g. 2026/822006/07" />
+            </div>
+          )}
+        </div>
+        <div className="form-section reg-box">
+          <div className="switch-row">
+            <div>
+              <div className="switch-title">Website</div>
+              <div className="hint" style={{ margin: 0 }}>Show it on quotes, invoices and job cards</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showWebsite}
+              aria-label="Show website on quotes, invoices and job cards"
+              className={`switch${showWebsite ? " on" : ""}`}
+              onClick={() => setShowWebsite((v) => !v)}
+            >
+              <span />
+            </button>
+          </div>
+          {showWebsite && (
+            <div className="field" style={{ margin: "14px 0 0" }}>
+              <label>Website address</label>
+              <input
+                value={website}
+                onChange={(e) => setWebsite(e.target.value)}
+                placeholder="e.g. hydroelectric.vercel.app"
+                autoCapitalize="none"
+                autoCorrect="off"
+                inputMode="url"
+              />
             </div>
           )}
         </div>
@@ -2109,6 +2151,7 @@ function DocumentView({ company, doc, onBack, onLogout, onEdit, onEditDoc, onCha
                 {company.address}
                 {company.email ? "\n" + company.email : ""}
                 {company.phone ? "\n" + company.phone : ""}
+                {websiteLine(company) ? "\n" + websiteLine(company) : ""}
                 {regNumberLine(company) ? "\n" + regNumberLine(company) : ""}
               </p>
             </div>
