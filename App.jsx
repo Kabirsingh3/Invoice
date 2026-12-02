@@ -1407,7 +1407,10 @@ function Login({ companies, technicians, onLoggedIn }) {
     const u = username.trim().toLowerCase();
     const sameUser = (x) => (x || "").trim().toLowerCase() === u;
     const samePw = (x) => (x || "") === password || (x || "").trim() === password.trim();
-    const match = technicians.find((t) => t.company_id === picked.id && sameUser(t.username) && samePw(t.password));
+    // A Super admin can sign in to every company; everyone else only to their own.
+    const match =
+      technicians.find((t) => t.company_id === picked.id && sameUser(t.username) && samePw(t.password)) ||
+      technicians.find((t) => userRole(t) === "super_admin" && sameUser(t.username) && samePw(t.password));
     const matchRole = match ? userRole(match) : null;
     if (role === "admin") {
       // The company's main login is always the super admin.
@@ -2856,7 +2859,8 @@ function TechnicianManager({ company, technicians, currentUser, onLogout, onEdit
   const [saving, setSaving] = useState(false);
 
   const companyUsers = technicians
-    .filter((t) => t.company_id === company.id)
+    // Super admins work in every company, so they're listed under each one.
+    .filter((t) => t.company_id === company.id || userRole(t) === "super_admin")
     .sort((a, b) => a.name.localeCompare(b.name));
 
   function isSelf(u) {
@@ -2948,7 +2952,7 @@ function TechnicianManager({ company, technicians, currentUser, onLogout, onEdit
             <select value={newRole} onChange={(e) => setNewRole(e.target.value)}>
               <option value="technician">Technician — job cards only</option>
               <option value="admin">Admin — full access, can't manage users</option>
-              <option value="super_admin">Super admin — full access + manage users</option>
+              <option value="super_admin">Super admin — every company, manage users</option>
             </select>
           </div>
           {error && <div className="error-msg" style={{ marginTop: 12 }}>{error}</div>}
