@@ -67,16 +67,138 @@ function boltLogoPNG() {
   return canvas.toDataURL("image/png");
 }
 
+// ---------------- Branded PDF header & footer (quotes, invoices, job cards) ----------------
+const BRAND_NAVY = [16, 41, 61];
+const BRAND_GOLD = [240, 168, 54];
+const BRAND_TEAL = [75, 175, 196];
+
+// Gold ring with a blue water drop and a lightning bolt, drawn once and cached.
+let ringLogoCache = null;
+function ringLogoDataUrl() {
+  if (ringLogoCache) return ringLogoCache;
+  const c = document.createElement("canvas");
+  c.width = c.height = 400;
+  const x = c.getContext("2d");
+  x.scale(4, 4);
+  x.strokeStyle = "#F0A836";
+  x.lineWidth = 3.2;
+  x.beginPath();
+  x.arc(50, 50, 45, 0, Math.PI * 2);
+  x.stroke();
+  x.fillStyle = "#4BAFC4";
+  x.fill(new Path2D("M50 20 C50 20 30 44 30 57 a20 20 0 0 0 40 0 C70 44 50 20 50 20 Z"));
+  x.fillStyle = "#10293D";
+  x.fill(new Path2D("M53 38 L42 58 H50 L46 72 L58 51 H50 Z"));
+  ringLogoCache = c.toDataURL("image/png");
+  return ringLogoCache;
+}
+
+// Navy band across the top of the first page. Returns the y where content starts.
+function drawBrandHeader(pdf, company, title, meta) {
+  const pageW = pdf.internal.pageSize.getWidth();
+  const mx = 48;
+  const rightW = 190;
+  const nameX = mx + 76;
+  const nameMaxW = pageW - mx - rightW - nameX - 10;
+
+  // Company name: shrink to fit, up to two lines.
+  pdf.setFont("helvetica", "bold");
+  let size = 26;
+  let nameLines = [company.name || ""];
+  while (size > 15) {
+    pdf.setFontSize(size);
+    nameLines = pdf.splitTextToSize(company.name || "", nameMaxW);
+    if (nameLines.length <= 2) break;
+    size -= 1;
+  }
+  if (nameLines.length > 2) nameLines = nameLines.slice(0, 2);
+  const lineH = size * 1.08;
+  const tagline = (company.tagline || "").trim();
+  const contact = [
+    company.address,
+    [company.phone, company.email].filter(Boolean).join("  ·  "),
+    regNumberLine(company)
+  ].filter(Boolean);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(9);
+  const contactLines = pdf.splitTextToSize(contact.join("\n"), pageW - mx * 2 - rightW - 10);
+
+  const nameTop = 58;
+  const nameBottom = nameTop + (nameLines.length - 1) * lineH;
+  const tagY = nameBottom + 18;
+  const contactY = Math.max(118, (tagline ? tagY : nameBottom) + 26);
+  const metaEnd = 96 + meta.length * 16;
+  const bandH = Math.max(contactY + contactLines.length * 11.5 + 18, metaEnd + 22, 150);
+
+  pdf.setFillColor(...BRAND_NAVY);
+  pdf.rect(0, 0, pageW, bandH, "F");
+  pdf.setFillColor(...BRAND_GOLD);
+  pdf.rect(0, bandH, pageW, 4, "F");
+
+  try {
+    pdf.addImage(ringLogoDataUrl(), "PNG", mx, 30, 62, 62, undefined, "FAST");
+  } catch (e) {}
+
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(size);
+  pdf.setTextColor(255, 255, 255);
+  pdf.text(nameLines, nameX, nameTop, { lineHeightFactor: 1.08 });
+  if (tagline) {
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(11);
+    pdf.setTextColor(190, 214, 226);
+    pdf.text(tagline, nameX + 1, tagY);
+  }
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(9);
+  pdf.setTextColor(170, 190, 204);
+  pdf.text(contactLines, mx, contactY);
+
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(30);
+  pdf.setTextColor(...BRAND_GOLD);
+  pdf.text(title.toUpperCase(), pageW - mx, 62, { align: "right" });
+  pdf.setFontSize(10);
+  meta.forEach(([label, value], i) => {
+    const yy = 96 + i * 16;
+    pdf.setFont("helvetica", "normal");
+    pdf.setTextColor(170, 190, 204);
+    pdf.text(label, pageW - mx - 92, yy, { align: "right" });
+    pdf.setFont("helvetica", "bold");
+    pdf.setTextColor(255, 255, 255);
+    const v = pdf.splitTextToSize(String(value || "—"), 86)[0];
+    pdf.text(v, pageW - mx, yy, { align: "right" });
+  });
+  return bandH + 40;
+}
+
+// Navy strip along the bottom of every page.
+function drawBrandFooters(pdf, company, message) {
+  const pageW = pdf.internal.pageSize.getWidth();
+  const pageH = pdf.internal.pageSize.getHeight();
+  const pages = pdf.internal.getNumberOfPages();
+  const text = [message, company.name, regNumberLine(company)].filter(Boolean).join("  ·  ");
+  for (let i = 1; i <= pages; i++) {
+    pdf.setPage(i);
+    pdf.setFillColor(...BRAND_NAVY);
+    pdf.rect(0, pageH - 30, pageW, 30, "F");
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(190, 214, 226);
+    pdf.text(pdf.splitTextToSize(text, pageW - 120)[0], pageW / 2, pageH - 12, { align: "center" });
+    if (pages > 1) pdf.text(`${i}/${pages}`, pageW - 40, pageH - 12, { align: "right" });
+  }
+}
+
 // ---------------- PDF export ----------------
 function downloadPdf(doc, company) {
   const totals = computeTotals(doc.items, doc.tax_enabled ? doc.tax_rate : 0);
-  const ACCENT = [30, 58, 95];
-  const ACCENT_DARK = [18, 42, 71];
-  const GOLD = [156, 122, 46];
+  const ACCENT = BRAND_NAVY;
+  const GOLD = BRAND_GOLD;
   const INK = [20, 26, 36];
   const INK_SOFT = [91, 100, 114];
   const LINE = [219, 223, 217];
-  const PAPER_ALT = [228, 231, 225];
+  const PAPER_ALT = [243, 246, 248];
 
   try {
     const pdf = new jsPDF({ unit: "pt", format: "a4" });
@@ -84,60 +206,18 @@ function downloadPdf(doc, company) {
     const pageH = pdf.internal.pageSize.getHeight();
     const marginX = 48;
 
-    // Header band across the top of the page, echoing the in-app accent bar.
-    pdf.setFillColor(...ACCENT);
-    pdf.rect(0, 0, pageW * 0.82, 7, "F");
-    pdf.setFillColor(...GOLD);
-    pdf.rect(pageW * 0.82, 0, pageW * 0.18, 7, "F");
-
-    let y = 46;
-
-    // Logo sits above the company name on the left, so it never collides
-    // with the title/number block on the right.
-    let nameY = y;
-    if (company.logo) {
-      try {
-        const fmt = company.logo.includes("image/png") ? "PNG" : "JPEG";
-        pdf.addImage(company.logo, fmt, marginX, y - 8, 42, 42, undefined, "FAST");
-        nameY = y + 50;
-      } catch (e) {}
-    }
-
-    pdf.setFont("times", "bold");
-    pdf.setFontSize(16);
-    pdf.setTextColor(...INK);
-    pdf.text(company.name || "", marginX, nameY);
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(9.5);
-    pdf.setTextColor(...INK_SOFT);
-    const addrLines = pdf.splitTextToSize(
-      [company.address, company.email, company.phone, regNumberLine(company)].filter(Boolean).join("\n"),
-      260
-    );
-    pdf.text(addrLines, marginX, nameY + 18);
-
-    pdf.setFont("times", "bold");
-    pdf.setFontSize(24);
-    pdf.setTextColor(...ACCENT);
-    pdf.text(doc.type === "quote" ? "Quote" : "Invoice", pageW - marginX, y + 6, { align: "right" });
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(9.5);
-    pdf.setTextColor(...INK_SOFT);
-    pdf.text(`Number: ${doc.number}`, pageW - marginX, y + 26, { align: "right" });
-    pdf.text(`Issued: ${fmtDate(doc.issue_date)}`, pageW - marginX, y + 40, { align: "right" });
-    pdf.text(
-      `${doc.type === "quote" ? "Valid until" : "Due"}: ${fmtDate(doc.due_date)}`,
-      pageW - marginX,
-      y + 54,
-      { align: "right" }
-    );
-
-    y = Math.max(nameY + 18 + addrLines.length * 11, y + 74) + 26;
+    let y = drawBrandHeader(pdf, company, doc.type === "quote" ? "Quote" : "Invoice", [
+      ["Number", doc.number],
+      ["Issued", fmtDate(doc.issue_date)],
+      [doc.type === "quote" ? "Valid until" : "Due", fmtDate(doc.due_date)]
+    ]);
 
     // Billed-to block gets a soft shaded background, like the in-app sheet.
     const billBoxH = 62;
     pdf.setFillColor(...PAPER_ALT);
     pdf.roundedRect(marginX, y - 16, pageW - marginX * 2, billBoxH, 4, 4, "F");
+    pdf.setFillColor(...BRAND_TEAL);
+    pdf.rect(marginX, y - 16, 4, billBoxH, "F");
     pdf.setFont("helvetica", "bold");
     pdf.setFontSize(8.5);
     pdf.setTextColor(...INK_SOFT);
@@ -204,10 +284,13 @@ function downloadPdf(doc, company) {
     const totalBoxH = 32;
     pdf.setFillColor(...ACCENT);
     pdf.roundedRect(pageW - marginX - boxW, totalBoxY, boxW, totalBoxH, 5, 5, "F");
+    pdf.setFillColor(...GOLD);
+    pdf.rect(pageW - marginX - boxW, totalBoxY, 4, totalBoxH, "F");
     pdf.setFont("helvetica", "bold");
     pdf.setFontSize(12.5);
     pdf.setTextColor(255, 255, 255);
-    pdf.text("Total", pageW - marginX - boxW + 14, totalBoxY + 21);
+    pdf.text(doc.type === "quote" ? "Total" : "Total due", pageW - marginX - boxW + 14, totalBoxY + 21);
+    pdf.setTextColor(...GOLD);
     pdf.text("R" + money(totals.total), totalsRight, totalBoxY + 21, { align: "right" });
 
     let noteY = totalBoxY + totalBoxH + 34;
@@ -248,16 +331,7 @@ function downloadPdf(doc, company) {
       noteY += 13 + termLines.length * 11 + 14;
     }
 
-    // Footer: thin rule + a quiet closing line, anchored near the bottom of
-    // the page (but pulled up if content already runs long).
-    const footerY = Math.max(noteY + 16, pageH - 60);
-    pdf.setDrawColor(...LINE);
-    pdf.setLineWidth(0.75);
-    pdf.line(marginX, footerY, pageW - marginX, footerY);
-    pdf.setFont("helvetica", "italic");
-    pdf.setFontSize(9);
-    pdf.setTextColor(...INK_SOFT);
-    pdf.text("Thank you for the opportunity to work with you.", pageW / 2, footerY + 18, { align: "center" });
+    drawBrandFooters(pdf, company, doc.type === "quote" ? "Thank you for the opportunity" : "Thank you for your business");
 
     pdf.save(`${doc.number}.pdf`);
   } catch (err) {
@@ -425,12 +499,11 @@ async function loadImageForPdf(photo, maxSide = 1400) {
 
 // ---------------- Job card PDF export (spares used, no prices) ----------------
 async function downloadJobCardPdf(jobCard, company) {
-  const ACCENT = [30, 58, 95];
-  const GOLD = [156, 122, 46];
+  const ACCENT = BRAND_NAVY;
   const INK = [20, 26, 36];
   const INK_SOFT = [91, 100, 114];
   const LINE = [219, 223, 217];
-  const PAPER_ALT = [228, 231, 225];
+  const PAPER_ALT = [243, 246, 248];
 
   try {
     const pdf = new jsPDF({ unit: "pt", format: "a4" });
@@ -441,52 +514,19 @@ async function downloadJobCardPdf(jobCard, company) {
     const loggedDate = jobCard.created_at ? jobCard.created_at.slice(0, 10) : "";
     const ref = "JC-" + String(jobCard.id || "").slice(0, 8).toUpperCase();
 
-    pdf.setFillColor(...ACCENT);
-    pdf.rect(0, 0, pageW * 0.82, 7, "F");
-    pdf.setFillColor(...GOLD);
-    pdf.rect(pageW * 0.82, 0, pageW * 0.18, 7, "F");
-
-    let y = 46;
-    let nameY = y;
-    if (company.logo) {
-      try {
-        const fmt = company.logo.includes("image/png") ? "PNG" : "JPEG";
-        pdf.addImage(company.logo, fmt, marginX, y - 8, 42, 42, undefined, "FAST");
-        nameY = y + 50;
-      } catch (e) {}
-    }
-
-    pdf.setFont("times", "bold");
-    pdf.setFontSize(16);
-    pdf.setTextColor(...INK);
-    pdf.text(company.name || "", marginX, nameY);
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(9.5);
-    pdf.setTextColor(...INK_SOFT);
-    const addrLines = pdf.splitTextToSize(
-      [company.address, company.email, company.phone].filter(Boolean).join("\n"),
-      260
-    );
-    pdf.text(addrLines, marginX, nameY + 18);
-
-    pdf.setFont("times", "bold");
-    pdf.setFontSize(24);
-    pdf.setTextColor(...ACCENT);
-    pdf.text("Job Card", pageW - marginX, y + 6, { align: "right" });
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(9.5);
-    pdf.setTextColor(...INK_SOFT);
-    pdf.text(`Ref: ${ref}`, pageW - marginX, y + 26, { align: "right" });
-    pdf.text(`Date: ${fmtDate(loggedDate)}`, pageW - marginX, y + 40, { align: "right" });
-    pdf.text(`Technician: ${jobCard.technician_name || "—"}`, pageW - marginX, y + 54, { align: "right" });
-
-    y = Math.max(nameY + 18 + addrLines.length * 11, y + 74) + 26;
+    let y = drawBrandHeader(pdf, company, "Job Card", [
+      ["Ref", ref],
+      ["Date", fmtDate(loggedDate)],
+      ["Technician", jobCard.technician_name || "—"]
+    ]);
 
     // Client / site block
     const siteLines = jobCard.site_address ? pdf.splitTextToSize(jobCard.site_address, contentW - 28) : [];
     const boxH = 40 + siteLines.length * 11;
     pdf.setFillColor(...PAPER_ALT);
     pdf.roundedRect(marginX, y - 16, contentW, boxH, 4, 4, "F");
+    pdf.setFillColor(...BRAND_TEAL);
+    pdf.rect(marginX, y - 16, 4, boxH, "F");
     pdf.setFont("helvetica", "bold");
     pdf.setFontSize(8.5);
     pdf.setTextColor(...INK_SOFT);
@@ -623,6 +663,8 @@ async function downloadJobCardPdf(jobCard, company) {
         );
       }
     }
+
+    drawBrandFooters(pdf, company, "Job card");
 
     const safeClient = (jobCard.client_name || "job").replace(/[^a-zA-Z0-9_-]+/g, "_");
     pdf.save(`JobCard_${safeClient}_${loggedDate || todayISO()}.pdf`);
@@ -1508,6 +1550,7 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
   const [bankBranchCode, setBankBranchCode] = useState(company.bank_branch_code || "");
   const [bankAccountNumber, setBankAccountNumber] = useState(company.bank_account_number || "");
   const [regNumber, setRegNumber] = useState(company.reg_number || "");
+  const [tagline, setTagline] = useState(company.tagline || "");
   const [showReg, setShowReg] = useState(!!company.show_reg_number);
   const [saving, setSaving] = useState(false);
 
@@ -1527,7 +1570,10 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
         bank_branch_code: bankBranchCode.trim(),
         bank_account_number: bankAccountNumber.trim(),
         reg_number: regNumber.trim(),
-        show_reg_number: showReg
+        show_reg_number: showReg,
+        // Only sent once the tagline column exists (or a tagline is typed), so
+        // Settings keeps saving before the SQL has been run.
+        ...("tagline" in company || tagline.trim() ? { tagline: tagline.trim() } : {})
       })
       .eq("id", company.id)
       .select()
@@ -1537,7 +1583,7 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
       alert(
         "Couldn't save: " +
           error.message +
-          (/reg_number/.test(error.message) ? "\n\nRun the company registration SQL in Supabase first." : "")
+          (/reg_number|tagline/.test(error.message) ? "\n\nRun the latest SQL in Supabase first." : "")
       );
       return;
     }
@@ -1555,6 +1601,10 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
         <div className="field">
           <label>Company name</label>
           <input value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div className="field">
+          <label>Tagline (under the name on PDFs)</label>
+          <input value={tagline} onChange={(e) => setTagline(e.target.value)} placeholder="e.g. Plumbing & Electrical Services" />
         </div>
         <div className="field">
           <label>Address</label>

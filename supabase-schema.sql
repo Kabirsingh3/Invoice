@@ -207,3 +207,8 @@ grant select, insert, update, delete on retainers to anon, authenticated;
 -- Settings for showing it on quotes & invoices. Safe to run multiple times.
 -- ---------------------------------------------------------------------
 alter table companies add column if not exists reg_number text default '', add column if not exists show_reg_number boolean not null default false;
+
+-- ---------------------------------------------------------------------
+-- MIGRATION: Company tagline shown under the name on the PDF header.
+-- ---------------------------------------------------------------------
+alter table companies add column if not exists tagline text default '';
