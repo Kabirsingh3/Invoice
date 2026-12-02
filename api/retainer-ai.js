@@ -44,10 +44,12 @@ async function isAdmin(auth) {
   const c = companies[0];
   if (c && c.username === auth.username && c.password === auth.password) return true;
   const users = await supabaseGet(
-    `technicians?company_id=eq.${cid}&username=eq.${encodeURIComponent(auth.username)}&select=password,role`
+    `technicians?username=eq.${encodeURIComponent(auth.username)}&select=company_id,password,role`
   );
   const u = users[0];
-  return !!(u && u.password === auth.password && (u.role === "admin" || u.role === "super_admin"));
+  if (!u || u.password !== auth.password) return false;
+  // Super admins work in every company; admins only in their own.
+  return u.role === "super_admin" || (u.role === "admin" && u.company_id === auth.companyId);
 }
 
 function contextBlock(company, retainer) {
