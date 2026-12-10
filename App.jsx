@@ -685,71 +685,60 @@ async function downloadJobCardPdf(jobCard, company) {
 }
 
 // ---------------- Retainer agreement PDF ----------------
-function downloadRetainerPdf(r, company) {
-  const ACCENT = [30, 58, 95];
-  const GOLD = [156, 122, 46];
+function downloadRetainerPdf(r, company, kind = "retainer") {
+  const isProposal = kind === "proposal";
+  const ACCENT = BRAND_NAVY;
   const INK = [20, 26, 36];
   const INK_SOFT = [91, 100, 114];
   const LINE = [219, 223, 217];
-  const PAPER_ALT = [228, 231, 225];
+  const PAPER_ALT = [243, 246, 248];
   try {
     const pdf = new jsPDF({ unit: "pt", format: "a4" });
     const pageW = pdf.internal.pageSize.getWidth();
     const pageH = pdf.internal.pageSize.getHeight();
     const marginX = 54;
     const contentW = pageW - marginX * 2;
-    const bottom = pageH - 56;
+    const bottom = pageH - 50;
 
-    pdf.setFillColor(...ACCENT);
-    pdf.rect(0, 0, pageW * 0.82, 7, "F");
-    pdf.setFillColor(...GOLD);
-    pdf.rect(pageW * 0.82, 0, pageW * 0.18, 7, "F");
-
-    let y = 46;
-    let nameY = y;
-    if (company.logo) {
-      try {
-        const fmt = company.logo.includes("image/png") ? "PNG" : "JPEG";
-        pdf.addImage(company.logo, fmt, marginX, y - 8, 42, 42, undefined, "FAST");
-        nameY = y + 50;
-      } catch (e) {}
+    let y = drawBrandHeader(
+      pdf,
+      company,
+      isProposal ? "Proposal" : "Agreement",
+      isProposal
+        ? [["Date", r.start_date ? fmtDate(r.start_date) : fmtDate(todayISO())], ["Valid for", "30 days"]]
+        : [["Start", r.start_date ? fmtDate(r.start_date) : "—"], ["Term", r.term_months ? `${r.term_months} months` : "—"]]
+    );
+    if (r.title) {
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(15);
+      pdf.setTextColor(...INK);
+      const tl = pdf.splitTextToSize(r.title, contentW);
+      pdf.text(tl, marginX, y - 6);
+      y += tl.length * 18 + 6;
     }
-    pdf.setFont("times", "bold");
-    pdf.setFontSize(16);
-    pdf.setTextColor(...INK);
-    pdf.text(company.name || "", marginX, nameY);
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(9.5);
-    pdf.setTextColor(...INK_SOFT);
-    const addrLines = pdf.splitTextToSize([company.address, company.email, company.phone].filter(Boolean).join("\n"), 250);
-    pdf.text(addrLines, marginX, nameY + 18);
-
-    pdf.setFont("times", "bold");
-    pdf.setFontSize(20);
-    pdf.setTextColor(...ACCENT);
-    pdf.text("Retainer Agreement", pageW - marginX, y + 6, { align: "right" });
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(9.5);
-    pdf.setTextColor(...INK_SOFT);
-    if (r.title) pdf.text(pdf.splitTextToSize(r.title, 220), pageW - marginX, y + 24, { align: "right" });
-
-    y = Math.max(nameY + 18 + addrLines.length * 11, y + 70) + 24;
 
     // Key terms box
     const clientLines = pdf.splitTextToSize([r.client_name, r.client_address, r.client_email].filter(Boolean).join("\n") || "—", contentW / 2 - 24);
-    const terms = [
-      ["Monthly fee", r.monthly_fee ? `R${money(Number(r.monthly_fee))}` : "—"],
-      ["Start date", r.start_date ? fmtDate(r.start_date) : "—"],
-      ["Term", r.term_months ? `${r.term_months} months` : "—"]
-    ];
+    const terms = isProposal
+      ? [
+          ["Suggested retainer", r.monthly_fee ? `R${money(Number(r.monthly_fee))} / month` : "On request"],
+          ["Proposed term", r.term_months ? `${r.term_months} months` : "—"]
+        ]
+      : [
+          ["Monthly fee", r.monthly_fee ? `R${money(Number(r.monthly_fee))}` : "—"],
+          ["Start date", r.start_date ? fmtDate(r.start_date) : "—"],
+          ["Term", r.term_months ? `${r.term_months} months` : "—"]
+        ];
     const boxH = Math.max(28 + clientLines.length * 12, 28 + terms.length * 15) + 10;
     pdf.setFillColor(...PAPER_ALT);
     pdf.roundedRect(marginX, y - 16, contentW, boxH, 4, 4, "F");
+    pdf.setFillColor(...BRAND_TEAL);
+    pdf.rect(marginX, y - 16, 4, boxH, "F");
     pdf.setFont("helvetica", "bold");
     pdf.setFontSize(8.5);
     pdf.setTextColor(...INK_SOFT);
-    pdf.text("CLIENT", marginX + 14, y);
-    pdf.text("KEY TERMS", marginX + contentW / 2 + 6, y);
+    pdf.text(isProposal ? "PREPARED FOR" : "CLIENT", marginX + 14, y);
+    pdf.text(isProposal ? "AT A GLANCE" : "KEY TERMS", marginX + contentW / 2 + 6, y);
     pdf.setFont("helvetica", "normal");
     pdf.setFontSize(10);
     pdf.setTextColor(...INK);
@@ -814,13 +803,20 @@ function downloadRetainerPdf(r, company) {
       y += 2;
     }
 
-    // Signatures
+    // Signatures (a proposal gets an acceptance block)
     ensure(170);
     y += 24;
     pdf.setFont("helvetica", "bold");
     pdf.setFontSize(10.5);
     pdf.setTextColor(...ACCENT);
-    pdf.text("Signatures", marginX, y);
+    pdf.text(isProposal ? "Acceptance" : "Signatures", marginX, y);
+    if (isProposal) {
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(9);
+      pdf.setTextColor(...INK_SOFT);
+      pdf.text("Sign below to accept this proposal. We'll then send a retainer agreement for signature.", marginX, y + 14);
+      y += 8;
+    }
     y += 30;
     const colW = (contentW - 40) / 2;
     [
@@ -844,21 +840,13 @@ function downloadRetainerPdf(r, company) {
       });
     });
 
-    // Page numbers
-    const pages = pdf.internal.getNumberOfPages();
-    for (let i = 1; i <= pages; i++) {
-      pdf.setPage(i);
-      pdf.setFont("helvetica", "normal");
-      pdf.setFontSize(8);
-      pdf.setTextColor(...INK_SOFT);
-      pdf.text(`Page ${i} of ${pages}   ·   Initials: ______  ______`, pageW / 2, pageH - 24, { align: "center" });
-    }
+    drawBrandFooters(pdf, company, isProposal ? "Thank you for considering us" : "Initials: ______  ______");
 
     const safeClient = (r.client_name || "client").replace(/[^a-zA-Z0-9_-]+/g, "_");
-    pdf.save(`Retainer_${safeClient}_${r.start_date || todayISO()}.pdf`);
+    pdf.save(`${isProposal ? "Proposal" : "Retainer"}_${safeClient}_${r.start_date || todayISO()}.pdf`);
   } catch (err) {
     console.error(err);
-    alert("Couldn't generate the agreement PDF. Please try again.");
+    alert("Couldn't generate the PDF. Please try again.");
   }
 }
 
@@ -1743,7 +1731,8 @@ function AdminTabs({ active, onChange }) {
   const tabs = [
     ["documents", "Quotes & Invoices"],
     ["jobcards", "Job Cards"],
-    ["retainers", "Retainers"]
+    ["retainers", "Retainers"],
+    ["proposals", "Proposals"]
   ];
   if (currentUserIsSuperAdmin) tabs.push(["technicians", "Users"]);
   return (
@@ -3115,6 +3104,66 @@ function TechnicianManager({ company, technicians, currentUser, onLogout, onEdit
 // ---------------- Retainers (admin only) ----------------
 const RETAINER_STATUS = { draft: "Draft", active: "Active", ended: "Ended" };
 const RETAINER_PILL = { draft: "status-draft", active: "status-paid", ended: "status-declined" };
+const PROPOSAL_STATUS = { draft: "Draft", sent: "Sent", accepted: "Accepted", declined: "Declined" };
+const PROPOSAL_PILL = { draft: "status-draft", sent: "status-sent", accepted: "status-accepted", declined: "status-declined" };
+
+// Retainers and proposals share the same screens; these are the differences.
+const DOC_KINDS = {
+  retainer: {
+    table: "retainers",
+    tab: "retainers",
+    listView: "retainers",
+    one: "retainer",
+    One: "Retainer",
+    many: "Retainers",
+    doc: "agreement",
+    Doc: "Agreement",
+    pdfTitle: "Retainer Agreement",
+    status: RETAINER_STATUS,
+    pill: RETAINER_PILL,
+    feeLabel: "Monthly fee (R)",
+    dateLabel: "Start date",
+    termLabel: "Term (months)",
+    dateCol: "Start",
+    intro: "Tell the assistant about the client and the work. It asks what it needs, works out the monthly fee, and writes the agreement.",
+    placeholder: "e.g. Body corporate in Midrand, 40 units, 1 maintenance visit a month and up to 2 emergency call-outs",
+    changePlaceholder: "e.g. Add a clause that call-outs after 6pm are charged at R850",
+    starters: [
+      "Work out a monthly retainer for a body corporate with 3 blocks",
+      "Help me price maintenance for a small business",
+      "Write the agreement using the details I've filled in"
+    ],
+    emptyText: "Tap “New retainer” and let the AI assistant help you price it and write the agreement.",
+    legal: "Have your main template checked by a lawyer once before using it with clients."
+  },
+  proposal: {
+    table: "proposals",
+    tab: "proposals",
+    listView: "proposals",
+    one: "proposal",
+    One: "Proposal",
+    many: "Proposals",
+    doc: "proposal",
+    Doc: "Proposal",
+    pdfTitle: "Business Proposal",
+    status: PROPOSAL_STATUS,
+    pill: PROPOSAL_PILL,
+    feeLabel: "Suggested monthly retainer (R)",
+    dateLabel: "Proposal date",
+    termLabel: "Proposed term (months)",
+    dateCol: "Date",
+    intro: "Tell the assistant who the client is and what they need. It asks about your rates, then writes a proposal covering what you do, how you charge, the retainer option and how it helps the client.",
+    placeholder: "e.g. Proposal for Sunset Gardens body corporate, 4 blocks, 71 units — they keep having geyser and DB board call-outs",
+    changePlaceholder: "e.g. Make it shorter and add a section on our response times",
+    starters: [
+      "Write a proposal for a body corporate in Midrand",
+      "Write a proposal for a small business or office",
+      "Write a general company proposal I can send to anyone"
+    ],
+    emptyText: "Tap “New proposal” and let the AI assistant write a professional proposal for a client.",
+    legal: "Read it through before sending: check every price and promise is one you're happy to stand by."
+  }
+};
 
 function newRetainer(companyId) {
   const id = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
@@ -3135,26 +3184,36 @@ function newRetainer(companyId) {
   };
 }
 
-function RetainerList({ company, retainers, onLogout, onEdit, onSection, onNew, onOpen }) {
+function RetainerList({ company, retainers, onLogout, onEdit, onSection, onNew, onOpen, kind = "retainer" }) {
+  const K = DOC_KINDS[kind];
   const list = retainers.slice().sort((a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at));
   const activeTotal = retainers.filter((r) => r.status === "active").reduce((sum, r) => sum + Number(r.monthly_fee || 0), 0);
   return (
     <>
       <Topbar company={company} onLogout={onLogout} onEdit={onEdit} />
       <div className="container">
-        <AdminTabs active="retainers" onChange={onSection} />
+        <AdminTabs active={K.tab} onChange={onSection} />
         <div className="toolbar">
           <div className="hint" style={{ margin: 0 }}>
-            Active retainers: <b>R{money(activeTotal)}</b> per month
+            {kind === "retainer" ? (
+              <>
+                Active retainers: <b>R{money(activeTotal)}</b> per month
+              </>
+            ) : (
+              <>
+                {retainers.length} proposal{retainers.length === 1 ? "" : "s"} ·{" "}
+                {retainers.filter((r) => r.status === "accepted").length} accepted
+              </>
+            )}
           </div>
           <button className="btn btn-primary" onClick={onNew}>
-            + New retainer
+            + New {K.one}
           </button>
         </div>
         {list.length === 0 ? (
           <div className="empty-state">
-            <div className="big">No retainers yet</div>
-            <div>Tap “New retainer” and let the AI assistant help you price it and write the agreement.</div>
+            <div className="big">No {K.many.toLowerCase()} yet</div>
+            <div>{K.emptyText}</div>
           </div>
         ) : (
           <div className="doclist-wrap">
@@ -3162,7 +3221,7 @@ function RetainerList({ company, retainers, onLogout, onEdit, onSection, onNew, 
               <thead>
                 <tr>
                   <th>Client</th>
-                  <th>Start</th>
+                  <th>{K.dateCol}</th>
                   <th>Status</th>
                   <th style={{ textAlign: "right" }}>Per month</th>
                 </tr>
@@ -3176,7 +3235,7 @@ function RetainerList({ company, retainers, onLogout, onEdit, onSection, onNew, 
                     </td>
                     <td>{r.start_date ? fmtDate(r.start_date) : "—"}</td>
                     <td>
-                      <span className={`status-pill ${RETAINER_PILL[r.status] || "status-draft"}`}>{RETAINER_STATUS[r.status] || r.status}</span>
+                      <span className={`status-pill ${K.pill[r.status] || "status-draft"}`}>{K.status[r.status] || r.status}</span>
                     </td>
                     <td className="amt-cell">R{money(Number(r.monthly_fee || 0))}</td>
                   </tr>
@@ -3225,7 +3284,8 @@ function AgreementPreview({ text }) {
   return <div className="agr-body">{blocks}</div>;
 }
 
-function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, onSaved, onDeleted, onCreateInvoice }) {
+function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, onSaved, onDeleted, onCreateInvoice, onStartRetainer, kind = "retainer" }) {
+  const K = DOC_KINDS[kind];
   const [r, setR] = useState(initial);
   const [dirty, setDirty] = useState(!!initial.isNew);
   const [saving, setSaving] = useState(false);
@@ -3268,10 +3328,10 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
       chat: record.chat || [],
       updated_at: new Date().toISOString()
     };
-    const { data, error } = await supabase.from("retainers").upsert(payload).select().single();
+    const { data, error } = await supabase.from(K.table).upsert(payload).select().single();
     setSaving(false);
     if (error) {
-      alert("Couldn't save: " + error.message + (error.message.includes("retainers") ? "\n\nRun the retainers SQL migration in Supabase first." : ""));
+      alert("Couldn't save: " + error.message + (error.message.includes(K.table) ? `\n\nRun the ${K.many.toLowerCase()} SQL in Supabase first.` : ""));
       return null;
     }
     setR((prev) => ({ ...prev, ...data, isNew: false }));
@@ -3290,7 +3350,15 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           auth: aiAuth,
-          company: { name: company.name, address: company.address, email: company.email, phone: company.phone },
+          kind,
+          company: {
+            name: company.name,
+            tagline: company.tagline,
+            address: company.address,
+            email: company.email,
+            phone: company.phone,
+            website: company.website
+          },
           ...payload
         })
       });
@@ -3327,7 +3395,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
       const hadOne = !!current.agreement_text;
       const note = {
         role: "assistant",
-        content: hadOne ? "I've updated the agreement." : "Your agreement is ready.",
+        content: hadOne ? `I've updated the ${K.doc}.` : `Your ${K.doc} is ready.`,
         note: "agreement",
         at: new Date().toISOString()
       };
@@ -3337,7 +3405,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
       await save(updated, true);
       return true;
     } catch (err) {
-      setAiError((err.message || String(err)) + " You can try again with “Write with AI” on the Agreement tab.");
+      setAiError((err.message || String(err)) + ` You can try again with “Write with AI” on the ${K.Doc} tab.`);
       return false;
     } finally {
       setWriting(false);
@@ -3388,7 +3456,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
   async function rewriteWithAi() {
     const req = changeRequest.trim();
     const ok = await writeAgreement(
-      req ? `Update the current agreement: ${req}` : "Write the complete agreement based on the details and the conversation."
+      req ? `Update the current ${K.doc}: ${req}` : `Write the complete ${K.doc} based on the details and the conversation.`
     );
     if (ok) setChangeRequest("");
   }
@@ -3398,8 +3466,8 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
       onBack();
       return;
     }
-    if (!confirm("Delete this retainer and its agreement?")) return;
-    const { error } = await supabase.from("retainers").delete().eq("id", r.id);
+    if (!confirm(`Delete this ${K.one}?`)) return;
+    const { error } = await supabase.from(K.table).delete().eq("id", r.id);
     if (error) {
       alert("Couldn't delete: " + error.message);
       return;
@@ -3412,11 +3480,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
     onBack();
   }
 
-  const starters = [
-    "Work out a monthly retainer for a body corporate with 3 blocks",
-    "Help me price maintenance for a small business",
-    "Write the agreement using the details I've filled in"
-  ];
+  const starters = K.starters;
 
   return (
     <>
@@ -3424,16 +3488,16 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
       <div className="container">
         <div className="editor-head">
           <button className="btn btn-quiet btn-sm" onClick={back}>
-            ← Retainers
+            ← {K.many}
           </button>
           <button className="btn btn-sm btn-primary" disabled={saving || !dirty} onClick={() => save()}>
             {saving ? "Saving…" : dirty ? "Save" : "Saved"}
           </button>
         </div>
         <div className="editor-title">
-          <h2>{r.client_name || "New retainer"}</h2>
+          <h2>{r.client_name || `New ${K.one}`}</h2>
           <div className="editor-sub">
-            <span className={`status-pill ${RETAINER_PILL[r.status] || "status-draft"}`}>{RETAINER_STATUS[r.status] || r.status}</span>
+            <span className={`status-pill ${K.pill[r.status] || "status-draft"}`}>{K.status[r.status] || r.status}</span>
             {Number(r.monthly_fee) > 0 && <span className="editor-fee">R{money(Number(r.monthly_fee))} per month</span>}
           </div>
         </div>
@@ -3441,7 +3505,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
         <div className="seg" role="tablist">
           {[
             ["assistant", "Assistant"],
-            ["agreement", r.agreement_text ? "Agreement ✓" : "Agreement"],
+            ["agreement", r.agreement_text ? `${K.Doc} ✓` : K.Doc],
             ["details", "Details"]
           ].map(([k, label]) => (
             <button key={k} role="tab" className={tab === k ? "active" : ""} onClick={() => setTab(k)}>
@@ -3451,12 +3515,12 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
         </div>
 
         {aiError && <div className="banner banner-warn">{aiError}</div>}
-        {writing && <div className="banner">Writing the agreement… this can take up to a minute.</div>}
+        {writing && <div className="banner">Writing the {K.doc}… this can take up to a minute.</div>}
 
         {tab === "assistant" && (
           <div className="form-section">
             <p className="hint" style={{ marginTop: 0 }}>
-              Tell the assistant about the client and the work. It asks what it needs, works out the monthly fee, and writes the agreement.
+              {K.intro}
             </p>
             <div className="chat">
               {chat.map((m, i) => (
@@ -3465,7 +3529,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
                   {m.note === "details" && <div className="bubble-note">Details updated</div>}
                   {m.note === "agreement" && (
                     <button className="btn btn-sm btn-primary bubble-btn" onClick={() => setTab("agreement")}>
-                      View agreement
+                      View {K.doc}
                     </button>
                   )}
                   {m.note && m.note.startsWith("✓") && <div className="bubble-note">{m.note.replace("✓ ", "")}</div>}
@@ -3487,7 +3551,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
               <textarea
                 rows={3}
                 value={input}
-                placeholder="e.g. Body corporate in Midrand, 40 units, 1 maintenance visit a month and up to 2 emergency call-outs"
+                placeholder={K.placeholder}
                 onChange={(e) => setInput(e.target.value)}
               />
               <button className="btn btn-primary" disabled={busy || !input.trim()} onClick={send}>
@@ -3501,7 +3565,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
           <>
             {!r.agreement_text && !editingAgreement ? (
               <div className="empty-state">
-                <div className="big">No agreement yet</div>
+                <div className="big">No {K.doc} yet</div>
                 <div style={{ marginBottom: 18 }}>Let the assistant write it from the details and your conversation, or type your own.</div>
                 <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
                   <button className="btn btn-primary" disabled={busy} onClick={rewriteWithAi}>
@@ -3518,7 +3582,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
                   <button className="btn btn-sm" onClick={() => setEditingAgreement((v) => !v)}>
                     {editingAgreement ? "Done editing" : "Edit"}
                   </button>
-                  <button className="btn btn-sm" disabled={!r.agreement_text} onClick={() => downloadRetainerPdf(r, company)}>
+                  <button className="btn btn-sm" disabled={!r.agreement_text} onClick={() => downloadRetainerPdf(r, company, kind)}>
                     Download PDF
                   </button>
                   <button className="btn btn-sm btn-primary" disabled={saving || !dirty} onClick={() => save()}>
@@ -3528,7 +3592,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
                 {editingAgreement ? (
                   <div className="form-section">
                     <p className="hint" style={{ marginTop: 0 }}>
-                      Headings start with “## ”. Clauses like “3.1”. Tap Done editing to see how it looks.
+                      Headings start with “## ”. Numbered points like “3.1”, bullet points with “- ”. Tap Done editing to see how it looks.
                     </p>
                     <div className="field" style={{ marginBottom: 0 }}>
                       <textarea
@@ -3544,18 +3608,29 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
                     <div className="agr-top">
                       <div>
                         <div className="sheet-co-name">{company.name}</div>
-                        <div className="sheet-co-addr">{[company.address, company.email, company.phone].filter(Boolean).join("\n")}</div>
+                        <div className="sheet-co-addr">
+                          {[company.address, company.phone, company.email, websiteLine(company), regNumberLine(company)].filter(Boolean).join("\n")}
+                        </div>
                       </div>
-                      <div className="sheet-doc-title">Retainer Agreement</div>
+                      <div className="sheet-doc-title">{K.pdfTitle}</div>
                     </div>
                     <div className="sheet-billto">
-                      <div className="label">Client</div>
+                      <div className="label">{kind === "proposal" ? "Prepared for" : "Client"}</div>
                       <div className="name">{r.client_name || "—"}</div>
                       <div className="addr">{r.client_address}</div>
                       <div className="agr-terms">
-                        <span>Monthly fee: <b>{Number(r.monthly_fee) ? `R${money(Number(r.monthly_fee))}` : "—"}</b></span>
-                        <span>Start: <b>{r.start_date ? fmtDate(r.start_date) : "—"}</b></span>
-                        <span>Term: <b>{r.term_months ? `${r.term_months} months` : "—"}</b></span>
+                        {kind === "proposal" ? (
+                          <>
+                            <span>Date: <b>{r.start_date ? fmtDate(r.start_date) : "—"}</b></span>
+                            {Number(r.monthly_fee) > 0 && <span>Suggested retainer: <b>R{money(Number(r.monthly_fee))} / month</b></span>}
+                          </>
+                        ) : (
+                          <>
+                            <span>Monthly fee: <b>{Number(r.monthly_fee) ? `R${money(Number(r.monthly_fee))}` : "—"}</b></span>
+                            <span>Start: <b>{r.start_date ? fmtDate(r.start_date) : "—"}</b></span>
+                            <span>Term: <b>{r.term_months ? `${r.term_months} months` : "—"}</b></span>
+                          </>
+                        )}
                       </div>
                     </div>
                     <AgreementPreview text={r.agreement_text} />
@@ -3567,14 +3642,14 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
                     <textarea
                       rows={2}
                       value={changeRequest}
-                      placeholder="e.g. Add a clause that call-outs after 6pm are charged at R850"
+                      placeholder={K.changePlaceholder}
                       onChange={(e) => setChangeRequest(e.target.value)}
                     />
                     <button className="btn btn-primary" disabled={busy || !changeRequest.trim()} onClick={rewriteWithAi}>
                       {writing ? "Updating…" : "Update"}
                     </button>
                   </div>
-                  <p className="hint">Have your main template checked by a lawyer once before using it with clients.</p>
+                  <p className="hint">{K.legal}</p>
                 </div>
               </>
             )}
@@ -3586,7 +3661,11 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
             <div className="form-section">
               <div className="field">
                 <label>Title</label>
-                <input value={r.title || ""} onChange={(e) => update({ title: e.target.value })} placeholder="e.g. Monthly electrical maintenance" />
+                <input
+                  value={r.title || ""}
+                  onChange={(e) => update({ title: e.target.value })}
+                  placeholder={kind === "proposal" ? "e.g. Maintenance proposal for Sunset Gardens" : "e.g. Monthly electrical maintenance"}
+                />
               </div>
               <div className="field">
                 <label>Client name</label>
@@ -3602,7 +3681,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
               </div>
               <div className="field-row">
                 <div className="field">
-                  <label>Monthly fee (R)</label>
+                  <label>{K.feeLabel}</label>
                   <input
                     type="number"
                     min="0"
@@ -3612,7 +3691,7 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
                   />
                 </div>
                 <div className="field">
-                  <label>Term (months)</label>
+                  <label>{K.termLabel}</label>
                   <input
                     type="number"
                     min="1"
@@ -3623,13 +3702,13 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
               </div>
               <div className="field-row">
                 <div className="field">
-                  <label>Start date</label>
+                  <label>{K.dateLabel}</label>
                   <input type="date" value={r.start_date || ""} onChange={(e) => update({ start_date: e.target.value })} />
                 </div>
                 <div className="field">
                   <label>Status</label>
                   <select value={r.status || "draft"} onChange={(e) => update({ status: e.target.value })}>
-                    {Object.entries(RETAINER_STATUS).map(([k, label]) => (
+                    {Object.entries(K.status).map(([k, label]) => (
                       <option key={k} value={k}>
                         {label}
                       </option>
@@ -3639,11 +3718,17 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
               </div>
             </div>
             <div className="danger-row">
-              <button className="btn" disabled={!r.client_name || !Number(r.monthly_fee)} onClick={() => onCreateInvoice(r)}>
-                Create this month's invoice
-              </button>
+              {kind === "proposal" ? (
+                <button className="btn" disabled={!r.client_name} onClick={() => onStartRetainer && onStartRetainer(r)}>
+                  Start a retainer from this
+                </button>
+              ) : (
+                <button className="btn" disabled={!r.client_name || !Number(r.monthly_fee)} onClick={() => onCreateInvoice(r)}>
+                  Create this month's invoice
+                </button>
+              )}
               <button className="btn btn-danger" onClick={handleDelete}>
-                Delete retainer
+                Delete {K.one}
               </button>
             </div>
           </>
@@ -3663,6 +3748,8 @@ export default function App() {
   const [jobCards, setJobCards] = useState([]);
   const [retainers, setRetainers] = useState([]);
   const [currentRetainer, setCurrentRetainer] = useState(null);
+  const [proposals, setProposals] = useState([]);
+  const [currentProposal, setCurrentProposal] = useState(null);
   const [view, setViewState] = useState("login");
   // Remember where the user has been so the Back button works everywhere.
   const viewRef = useRef("login");
@@ -3721,6 +3808,11 @@ export default function App() {
     if (!error) setDocs(data || []);
   }
 
+  async function loadProposals(companyId) {
+    const { data, error } = await supabase.from("proposals").select("*").eq("company_id", companyId);
+    if (!error) setProposals(data || []);
+  }
+
   async function loadRetainers(companyId) {
     const { data, error } = await supabase.from("retainers").select("*").eq("company_id", companyId);
     if (!error) setRetainers(data || []);
@@ -3737,6 +3829,7 @@ export default function App() {
     if (sessionObj.role === "admin") {
       await loadDocs(sessionObj.company.id);
       loadRetainers(sessionObj.company.id);
+      loadProposals(sessionObj.company.id);
       setFilter("all");
       resetView("dashboard");
     } else {
@@ -3747,6 +3840,8 @@ export default function App() {
   function handleLogout() {
     setSession(null);
     setRetainers([]);
+    setProposals([]);
+    setCurrentProposal(null);
     setCurrentRetainer(null);
     setDocs([]);
     setJobCards([]);
@@ -3926,6 +4021,81 @@ export default function App() {
             notes: "",
             terms: "Payment due within 14 days."
           });
+        }}
+      />
+    );
+  }
+
+  if (effectiveView === "proposals" && isAdmin) {
+    return (
+      <RetainerList
+        kind="proposal"
+        company={company}
+        retainers={proposals}
+        onLogout={handleLogout}
+        onEdit={() => setView("settings")}
+        onSection={goSection}
+        onNew={() => {
+          setCurrentProposal({ ...newRetainer(company.id), term_months: 12 });
+          setView("proposal-edit");
+        }}
+        onOpen={(r) => {
+          setCurrentProposal(r);
+          setView("proposal-edit");
+        }}
+      />
+    );
+  }
+
+  if (effectiveView === "proposal-edit" && currentProposal && isAdmin) {
+    const aiAuth = session.user
+      ? { companyId: company.id, username: session.user.username, password: session.user.password }
+      : { companyId: company.id, username: company.username, password: company.password };
+    return (
+      <RetainerEditor
+        kind="proposal"
+        key={currentProposal.id}
+        company={company}
+        initial={currentProposal}
+        aiAuth={aiAuth}
+        onLogout={handleLogout}
+        onEdit={() => setView("settings")}
+        onBack={() => setView("proposals")}
+        onSaved={(saved) => {
+          setProposals((prev) => (prev.some((x) => x.id === saved.id) ? prev.map((x) => (x.id === saved.id ? saved : x)) : [...prev, saved]));
+          setCurrentProposal(saved);
+        }}
+        onDeleted={(id) => {
+          setProposals((prev) => prev.filter((x) => x.id !== id));
+          setCurrentProposal(null);
+          setView("proposals");
+        }}
+        onStartRetainer={(p) => {
+          // New retainer pre-filled from the proposal; the assistant already knows the background.
+          setCurrentRetainer({
+            ...newRetainer(company.id),
+            title: p.title || "",
+            client_name: p.client_name || "",
+            client_address: p.client_address || "",
+            client_email: p.client_email || "",
+            monthly_fee: Number(p.monthly_fee) || 0,
+            term_months: p.term_months || 12,
+            chat: [
+              {
+                role: "user",
+                content:
+                  "This retainer follows the proposal below, which the client has seen. Use it for the scope, rates and fee.\n\n" +
+                  (p.agreement_text || "").slice(0, 7000),
+                at: new Date().toISOString()
+              },
+              {
+                role: "assistant",
+                content: "Got it. I've filled in the client details and suggested fee from the proposal. Tell me if anything changed, or ask me to write the agreement.",
+                at: new Date().toISOString()
+              }
+            ]
+          });
+          setView("retainer-edit");
         }}
       />
     );

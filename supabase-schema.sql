@@ -218,3 +218,34 @@ alter table companies add column if not exists tagline text default '';
 -- quotes, invoices and job cards. Safe to run multiple times.
 -- ---------------------------------------------------------------------
 alter table companies add column if not exists website text default '', add column if not exists show_website boolean not null default false;
+
+-- ---------------------------------------------------------------------
+-- MIGRATION: Business proposals (admin only in the app), written with the
+-- AI assistant. Same shape as retainers. Safe to run multiple times.
+-- ---------------------------------------------------------------------
+create table if not exists proposals (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references companies(id) on delete cascade,
+  title text default '',
+  client_name text default '',
+  client_address text default '',
+  client_email text default '',
+  status text not null default 'draft', -- draft, sent, accepted, declined
+  monthly_fee numeric not null default 0,
+  start_date date,
+  term_months integer default 12,
+  agreement_text text default '',
+  chat jsonb not null default '[]',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table proposals enable row level security;
+drop policy if exists "public read proposals" on proposals;
+drop policy if exists "public insert proposals" on proposals;
+drop policy if exists "public update proposals" on proposals;
+drop policy if exists "public delete proposals" on proposals;
+create policy "public read proposals" on proposals for select using (true);
+create policy "public insert proposals" on proposals for insert with check (true);
+create policy "public update proposals" on proposals for update using (true);
+create policy "public delete proposals" on proposals for delete using (true);
+grant select, insert, update, delete on proposals to anon, authenticated;
