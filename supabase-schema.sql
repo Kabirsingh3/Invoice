@@ -249,3 +249,43 @@ create policy "public insert proposals" on proposals for insert with check (true
 create policy "public update proposals" on proposals for update using (true);
 create policy "public delete proposals" on proposals for delete using (true);
 grant select, insert, update, delete on proposals to anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- MIGRATION: Client portal for retainer clients. Each retainer can have a
+-- private portal link; clients log service calls, follow their status and
+-- download their job cards and invoices. Safe to run multiple times.
+-- ---------------------------------------------------------------------
+alter table retainers add column if not exists client_phone text default '';
+alter table retainers add column if not exists portal_token text;
+alter table retainers add column if not exists portal_enabled boolean not null default false;
+create unique index if not exists retainers_portal_token_key on retainers(portal_token);
+alter table documents add column if not exists retainer_id uuid references retainers(id) on delete set null;
+alter table job_cards add column if not exists retainer_id uuid references retainers(id) on delete set null;
+alter table job_cards add column if not exists service_call_id uuid;
+
+create table if not exists service_calls (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references companies(id) on delete cascade,
+  retainer_id uuid references retainers(id) on delete cascade,
+  client_name text default '',
+  location text default '',
+  description text default '',
+  urgency text not null default 'normal',   -- normal, urgent, emergency
+  contact_name text default '',
+  contact_phone text default '',
+  photos jsonb not null default '[]',
+  status text not null default 'logged',    -- logged, assigned, in_progress, done, cancelled
+  job_card_id uuid references job_cards(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table service_calls enable row level security;
+drop policy if exists "public read service_calls" on service_calls;
+drop policy if exists "public insert service_calls" on service_calls;
+drop policy if exists "public update service_calls" on service_calls;
+drop policy if exists "public delete service_calls" on service_calls;
+create policy "public read service_calls" on service_calls for select using (true);
+create policy "public insert service_calls" on service_calls for insert with check (true);
+create policy "public update service_calls" on service_calls for update using (true);
+create policy "public delete service_calls" on service_calls for delete using (true);
+grant select, insert, update, delete on service_calls to anon, authenticated;

@@ -1724,13 +1724,16 @@ const ROLE_LABELS = { technician: "Technician", admin: "Admin", super_admin: "Su
 function userRole(u) {
   return u?.role && ROLE_LABELS[u.role] ? u.role : "technician";
 }
-// Set by <App> on every render so the tabs know whether to show "Users".
+// Set by <App> on every render so the tabs know whether to show "Users",
+// and how many client calls are still open.
 let currentUserIsSuperAdmin = false;
+let openCallsCount = 0;
 
 function AdminTabs({ active, onChange }) {
   const tabs = [
     ["documents", "Quotes & Invoices"],
     ["jobcards", "Job Cards"],
+    ["calls", openCallsCount ? `Calls (${openCallsCount})` : "Calls"],
     ["retainers", "Retainers"],
     ["proposals", "Proposals"]
   ];
@@ -1902,7 +1905,8 @@ function DocumentForm({ company, initial, onCancel, onSaved, onUpdated, onLogout
         tax_rate: taxEnabled ? Number(taxRate) || 0 : 0,
         notes: notes.trim(),
         terms: terms.trim(),
-        converted_from_id: initial.convertedFromId || null
+        converted_from_id: initial.convertedFromId || null,
+        ...(initial.retainerId ? { retainer_id: initial.retainerId } : {})
       })
       .select()
       .single();
@@ -2388,12 +2392,14 @@ function LineItemsEditor({ items, onChange }) {
 }
 
 // ---------------- Job card form (create/edit; used by technicians and admin) ----------------
-function JobCardForm({ company, technician, initial, onCancel, onSaved, onLogout, subtitle }) {
+function JobCardForm({ company, technician, initial, prefill, assignOptions, onCancel, onSaved, onLogout, subtitle }) {
   const isEditing = !!initial;
+  const start = initial || prefill || null;
   const [id] = useState(() => initial?.id || crypto.randomUUID());
-  const [clientName, setClientName] = useState(initial?.client_name || "");
-  const [siteAddress, setSiteAddress] = useState(initial?.site_address || "");
-  const [description, setDescription] = useState(initial?.description || "");
+  const [clientName, setClientName] = useState(start?.client_name || "");
+  const [siteAddress, setSiteAddress] = useState(start?.site_address || "");
+  const [description, setDescription] = useState(start?.description || "");
+  const [assignedId, setAssignedId] = useState(technician ? technician.id : "");
   const [sparesNeeded, setSparesNeeded] = useState(initial?.spares_needed?.length ? initial.spares_needed : [{ desc: "", qty: 1, price: 0 }]);
   const [sparesUsed, setSparesUsed] = useState(initial?.spares_used?.length ? initial.spares_used : [{ desc: "", qty: 1, price: 0 }]);
   const [notes, setNotes] = useState(initial?.notes || "");
@@ -2506,9 +2512,13 @@ function JobCardForm({ company, technician, initial, onCancel, onSaved, onLogout
         .insert({
           id,
           company_id: company.id,
-          technician_id: technician ? technician.id : null,
-          technician_name: technician ? technician.name : "",
+          ...(() => {
+            const who = (assignOptions || []).find((t) => t.id === assignedId) || technician;
+            return { technician_id: who ? who.id : null, technician_name: who ? who.name : "" };
+          })(),
           status: "open",
+          ...(prefill && prefill.retainer_id ? { retainer_id: prefill.retainer_id } : {}),
+          ...(prefill && prefill.service_call_id ? { service_call_id: prefill.service_call_id } : {}),
           ...payload
         })
         .select()
@@ -2533,6 +2543,25 @@ function JobCardForm({ company, technician, initial, onCancel, onSaved, onLogout
       <div className="container">
         <div className="form-section">
           <h3>Job details</h3>
+          {prefill && prefill.service_call_id && (
+            <div className="banner" style={{ marginBottom: 14 }}>
+              From client call {callRef(prefill.service_call_id)}. Saving this links the call to the job card.
+            </div>
+          )}
+          {!isEditing && assignOptions && assignOptions.length > 0 && (
+            <div className="field">
+              <label>Assign to</label>
+              <select value={assignedId} onChange={(e) => setAssignedId(e.target.value)}>
+                {!assignOptions.some((t) => t.id === assignedId) && <option value={assignedId}>{technician ? technician.name : "Unassigned"}</option>}
+                {assignOptions.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                    {userRole(t) !== "technician" ? ` (${ROLE_LABELS[userRole(t)].toLowerCase()})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="field">
             <label>Client / site name</label>
             <input value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="e.g. Sonata Complex" />
@@ -3421,7 +3450,10 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
       term_months: record.term_months ? parseInt(record.term_months, 10) : null,
       agreement_text: record.agreement_text || "",
       chat: record.chat || [],
-      updated_at: new Date().toISOString()
+      updated_at: new Date().toISOString(),
+      // Client portal fields (retainers only; sent once the SQL has added them)
+      ...("client_phone" in record ? { client_phone: record.client_phone || "" } : {}),
+      ...("portal_token" in record ? { portal_token: record.portal_token || null, portal_enabled: !!record.portal_enabled } : {})
     };
     const { data, error } = await supabase.from(K.table).upsert(payload).select().single();
     setSaving(false);
@@ -3774,6 +3806,12 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
                 <label>Client email</label>
                 <input type="email" value={r.client_email || ""} onChange={(e) => update({ client_email: e.target.value })} />
               </div>
+              {kind === "retainer" && (
+                <div className="field">
+                  <label>Client cellphone (for WhatsApp)</label>
+                  <input type="tel" inputMode="tel" value={r.client_phone || ""} onChange={(e) => update({ client_phone: e.target.value })} placeholder="e.g. 082 123 4567" />
+                </div>
+              )}
               <div className="field-row">
                 <div className="field">
                   <label>{K.feeLabel}</label>
@@ -3812,6 +3850,19 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
                 </div>
               </div>
             </div>
+            {kind === "retainer" && (
+              <PortalSettings
+                r={r}
+                company={company}
+                saving={saving}
+                onChange={async (fields) => {
+                  const next = { ...latest.current, ...fields };
+                  setR(next);
+                  latest.current = next;
+                  await save(next, true);
+                }}
+              />
+            )}
             <div className="danger-row">
               {kind === "proposal" ? (
                 <button className="btn" disabled={!r.client_name} onClick={() => onStartRetainer && onStartRetainer(r)}>
@@ -3833,8 +3884,652 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
   );
 }
 
+// ---------------- Client portal & service calls ----------------
+const CALL_STATUS = { logged: "Logged", assigned: "Assigned", in_progress: "In progress", done: "Done", cancelled: "Cancelled" };
+const CALL_PILL = { logged: "status-sent", assigned: "status-converted", in_progress: "status-converted", done: "status-paid", cancelled: "status-declined" };
+const URGENCY = { normal: "Normal", urgent: "Urgent", emergency: "Emergency" };
+
+function callRef(id) {
+  return "CALL-" + String(id || "").replace(/-/g, "").slice(0, 6).toUpperCase();
+}
+// South African number → WhatsApp format (e.g. 068 815 9837 → 27688159837).
+function waNumber(phone) {
+  let d = String(phone || "").replace(/\D/g, "");
+  if (d.startsWith("0")) d = "27" + d.slice(1);
+  return d;
+}
+function waLink(phone, text) {
+  const n = waNumber(phone);
+  return `https://wa.me/${n}?text=${encodeURIComponent(text)}`;
+}
+function portalUrl(token) {
+  return `${window.location.origin}/?portal=${token}`;
+}
+function newToken() {
+  const a = crypto.randomUUID().replace(/-/g, "");
+  const b = crypto.randomUUID().replace(/-/g, "");
+  return (a + b).slice(0, 40);
+}
+
+function PortalSettings({ r, company, saving, onChange }) {
+  const [copied, setCopied] = useState(false);
+  if (r.isNew) {
+    return (
+      <div className="form-section">
+        <h3>Client portal</h3>
+        <p className="hint" style={{ margin: 0 }}>Save this retainer first, then you can switch on the client portal.</p>
+      </div>
+    );
+  }
+  if (!("portal_token" in r)) {
+    return (
+      <div className="form-section">
+        <h3>Client portal</h3>
+        <p className="hint" style={{ margin: 0 }}>Run the latest client-portal SQL in Supabase to switch this on.</p>
+      </div>
+    );
+  }
+  const on = !!r.portal_enabled && !!r.portal_token;
+  const link = on ? portalUrl(r.portal_token) : "";
+  async function toggle() {
+    if (on) {
+      await onChange({ portal_enabled: false });
+    } else {
+      await onChange({ portal_enabled: true, portal_token: r.portal_token || newToken() });
+    }
+  }
+  async function regenerate() {
+    if (!confirm("Make a new link? The old link will stop working straight away.")) return;
+    await onChange({ portal_enabled: true, portal_token: newToken() });
+  }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      prompt("Copy this link:", link);
+    }
+  }
+  const msg =
+    `Hi ${r.client_name || ""}, here is your private ${company.name} client portal. ` +
+    `Use it to log call-outs, follow up on your calls and download your job cards and invoices:\n${link}`;
+  return (
+    <div className="form-section">
+      <div className="switch-row">
+        <div>
+          <div className="switch-title">Client portal</div>
+          <div className="hint" style={{ margin: 0 }}>Private link for this client to log calls and see their jobs and invoices</div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label="Client portal"
+          className={`switch${on ? " on" : ""}`}
+          disabled={saving}
+          onClick={toggle}
+        >
+          <span />
+        </button>
+      </div>
+      {on && (
+        <>
+          <div className="portal-link">{link}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button className="btn btn-sm btn-primary" onClick={copy}>
+              {copied ? "Copied ✓" : "Copy link"}
+            </button>
+            {r.client_phone ? (
+              <a className="btn btn-sm" href={waLink(r.client_phone, msg)} target="_blank" rel="noreferrer">
+                Send on WhatsApp
+              </a>
+            ) : (
+              <a className="btn btn-sm" href={`https://wa.me/?text=${encodeURIComponent(msg)}`} target="_blank" rel="noreferrer">
+                Share on WhatsApp
+              </a>
+            )}
+            <button className="btn btn-sm btn-quiet" onClick={regenerate}>
+              Make a new link
+            </button>
+          </div>
+          <p className="hint">
+            Anyone with this link can log calls for {r.client_name || "this client"}, so only send it to them. If it's ever
+            shared by mistake, tap “Make a new link”.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CallList({ company, calls, onLogout, onEdit, onSection, onOpen }) {
+  const [filter, setFilter] = useState("open");
+  const sorted = calls.slice().sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  const shown = sorted.filter((c) => (filter === "open" ? !["done", "cancelled"].includes(c.status) : filter === "all" ? true : c.status === filter));
+  return (
+    <>
+      <Topbar company={company} onLogout={onLogout} onEdit={onEdit} />
+      <div className="container">
+        <AdminTabs active="calls" onChange={onSection} />
+        <div className="toolbar">
+          <div className="filters">
+            {[
+              ["open", "Open"],
+              ["done", "Done"],
+              ["all", "All"]
+            ].map(([k, label]) => (
+              <button key={k} className={`chip${filter === k ? " active" : ""}`} onClick={() => setFilter(k)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {shown.length === 0 ? (
+          <div className="empty-state">
+            <div className="big">{filter === "open" ? "No open calls" : "No calls"}</div>
+            <div>Calls that retainer clients log through their portal link show up here.</div>
+          </div>
+        ) : (
+          <div className="doclist-wrap">
+            <table className="doclist">
+              <thead>
+                <tr>
+                  <th>Client</th>
+                  <th>Logged</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: "right" }}>Urgency</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((c) => (
+                  <tr key={c.id} className="row" onClick={() => onOpen(c)}>
+                    <td>
+                      {c.client_name}
+                      <div className="hint" style={{ margin: 0, fontSize: 12 }}>
+                        {[c.location, (c.description || "").slice(0, 60)].filter(Boolean).join(" · ")}
+                      </div>
+                    </td>
+                    <td>{fmtDate((c.created_at || "").slice(0, 10))}</td>
+                    <td>
+                      <span className={`status-pill ${CALL_PILL[c.status] || "status-draft"}`}>{CALL_STATUS[c.status] || c.status}</span>
+                    </td>
+                    <td className="amt-cell">
+                      <span className={`urg urg-${c.urgency || "normal"}`}>{URGENCY[c.urgency] || "Normal"}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function CallView({ company, call, jobCard, onLogout, onEdit, onBack, onChanged, onDeleted, onCreateJobCard, onOpenJobCard }) {
+  async function setStatus(status) {
+    const { data, error } = await supabase
+      .from("service_calls")
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq("id", call.id)
+      .select()
+      .single();
+    if (error) alert("Couldn't update: " + error.message);
+    else onChanged(data);
+  }
+  async function del() {
+    if (!confirm(`Delete ${callRef(call.id)}?`)) return;
+    const { error } = await supabase.from("service_calls").delete().eq("id", call.id);
+    if (error) alert("Couldn't delete: " + error.message);
+    else onDeleted(call.id);
+  }
+  const photos = call.photos || [];
+  return (
+    <>
+      <Topbar company={company} onLogout={onLogout} onEdit={onEdit} />
+      <div className="container">
+        <div className="editor-head">
+          <button className="btn btn-quiet btn-sm" onClick={onBack}>
+            ← Calls
+          </button>
+          <select className="btn btn-sm" style={{ padding: "7px 10px" }} value={call.status} onChange={(e) => setStatus(e.target.value)}>
+            {Object.entries(CALL_STATUS).map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="editor-title">
+          <h2>{call.client_name}</h2>
+          <div className="editor-sub">
+            <span className={`status-pill ${CALL_PILL[call.status] || "status-draft"}`}>{CALL_STATUS[call.status]}</span>
+            <span className={`urg urg-${call.urgency || "normal"}`}>{URGENCY[call.urgency] || "Normal"}</span>
+            <span className="hint" style={{ margin: 0 }}>
+              {callRef(call.id)} · {new Date(call.created_at).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short" })}
+            </span>
+          </div>
+        </div>
+
+        <div className="form-section">
+          {call.location && (
+            <p style={{ margin: "0 0 8px" }}>
+              <b>Where:</b> {call.location}
+            </p>
+          )}
+          <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{call.description}</p>
+          {photos.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 14 }}>
+              {photos.map((p, i) => (
+                <a key={p.path || i} href={p.url} target="_blank" rel="noreferrer">
+                  <StoredImage item={p} style={{ width: 96, height: 96, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line)" }} />
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="form-section">
+          <h3>Contact</h3>
+          <p style={{ margin: "0 0 10px" }}>
+            {call.contact_name || "—"}
+            {call.contact_phone ? ` · ${call.contact_phone}` : ""}
+          </p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {call.contact_phone && (
+              <>
+                <a className="btn btn-sm" href={`tel:${call.contact_phone}`}>
+                  Call
+                </a>
+                <a
+                  className="btn btn-sm"
+                  href={waLink(call.contact_phone, `Hi ${call.contact_name || ""}, this is ${company.name} about your call ${callRef(call.id)}.`)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  WhatsApp
+                </a>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="danger-row">
+          {jobCard ? (
+            <button className="btn btn-primary" onClick={() => onOpenJobCard(jobCard)}>
+              Open job card
+            </button>
+          ) : (
+            <button className="btn btn-primary" onClick={() => onCreateJobCard(call)}>
+              Create job card
+            </button>
+          )}
+          <button className="btn btn-danger" onClick={del}>
+            Delete call
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ClientPortal({ token }) {
+  const [state, setState] = useState({ loading: true });
+  const [tab, setTab] = useState("log");
+  const [form, setForm] = useState({ location: "", description: "", urgency: "normal", contact_name: "", contact_phone: "" });
+  const [photos, setPhotos] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(null);
+  const camRef = useRef(null);
+  const fileRef = useRef(null);
+
+  async function load() {
+    try {
+      const { data: r, error: e1 } = await supabase.from("retainers").select("*").eq("portal_token", token).eq("portal_enabled", true).maybeSingle();
+      if (e1) throw e1;
+      if (!r) {
+        setState({ loading: false, missing: true });
+        return;
+      }
+      const [{ data: company }, { data: calls }, { data: jobs }, { data: invs }] = await Promise.all([
+        supabase.from("companies").select("*").eq("id", r.company_id).single(),
+        supabase.from("service_calls").select("*").eq("retainer_id", r.id),
+        supabase.from("job_cards").select("*").eq("retainer_id", r.id),
+        supabase.from("documents").select("*").eq("retainer_id", r.id).eq("type", "invoice")
+      ]);
+      setState({
+        loading: false,
+        r,
+        company,
+        calls: (calls || []).sort((a, b) => new Date(b.created_at) - new Date(a.created_at)),
+        jobs: (jobs || []).sort((a, b) => new Date(b.created_at) - new Date(a.created_at)),
+        invoices: (invs || []).filter((d) => d.status !== "draft").sort((a, b) => (b.issue_date || "").localeCompare(a.issue_date || ""))
+      });
+      setForm((f) => ({ ...f, contact_name: f.contact_name || "", contact_phone: f.contact_phone || "" }));
+    } catch (err) {
+      setState({ loading: false, failed: err.message || String(err) });
+    }
+  }
+  useEffect(() => {
+    load();
+  }, [token]);
+
+  async function addPhotos(e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length || !state.r) return;
+    setBusy(true);
+    const added = [];
+    for (const raw of files) {
+      const file = await prepareImageForUpload(raw);
+      const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_") || "photo.jpg";
+      const path = `${state.r.company_id}/calls/${state.r.id}/${Date.now()}-${safe}`;
+      const { error: upErr } = await supabase.storage.from("job-photos").upload(path, file, { contentType: file.type || undefined });
+      if (upErr) {
+        alert("Photo upload failed: " + upErr.message);
+        continue;
+      }
+      const { data } = supabase.storage.from("job-photos").getPublicUrl(path);
+      added.push({ path, url: data.publicUrl, type: file.type, name: file.name });
+    }
+    setPhotos((p) => [...p, ...added]);
+    setBusy(false);
+  }
+
+  async function submit() {
+    setError("");
+    if (!form.description.trim()) {
+      setError("Please describe the problem.");
+      return;
+    }
+    if (!form.contact_phone.trim()) {
+      setError("Please add a phone number we can reach you on.");
+      return;
+    }
+    setBusy(true);
+    const { r } = state;
+    const { data, error: insErr } = await supabase
+      .from("service_calls")
+      .insert({
+        company_id: r.company_id,
+        retainer_id: r.id,
+        client_name: r.client_name || "",
+        location: form.location.trim(),
+        description: form.description.trim(),
+        urgency: form.urgency,
+        contact_name: form.contact_name.trim(),
+        contact_phone: form.contact_phone.trim(),
+        photos,
+        status: "logged"
+      })
+      .select()
+      .single();
+    setBusy(false);
+    if (insErr) {
+      setError("Couldn't log the call: " + insErr.message + ". Please call us instead.");
+      return;
+    }
+    setDone(data);
+    setPhotos([]);
+    setForm((f) => ({ ...f, location: "", description: "", urgency: "normal" }));
+    setState((st) => ({ ...st, calls: [data, ...(st.calls || [])] }));
+  }
+
+  if (state.loading) {
+    return (
+      <div className="center-screen">
+        <p className="hint">Loading…</p>
+      </div>
+    );
+  }
+  if (state.missing || state.failed) {
+    return (
+      <div className="center-screen">
+        <div className="panel">
+          <h1>Link not active</h1>
+          <p className="sub">
+            {state.failed ? "We couldn't load your portal right now. Please try again in a moment." : "This client portal link is no longer active. Please contact us for a new one."}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const { r, company, calls, jobs, invoices } = state;
+  const waText = done
+    ? `New call ${callRef(done.id)} from ${r.client_name}\n` +
+      `Urgency: ${URGENCY[done.urgency]}\n` +
+      (done.location ? `Where: ${done.location}\n` : "") +
+      `Problem: ${done.description}\n` +
+      `Contact: ${done.contact_name || ""} ${done.contact_phone || ""}`
+    : "";
+
+  return (
+    <div className="portal">
+      <header className="portal-head">
+        <div className="portal-brand">
+          <img src={company.logo || ringLogoDataUrl()} alt="" className="portal-logo" />
+          <div>
+            <div className="portal-co">{company.name}</div>
+            {company.tagline && <div className="portal-tag">{company.tagline}</div>}
+          </div>
+          <div style={{ marginLeft: "auto" }}>
+            <ThemeToggle />
+          </div>
+        </div>
+        <div className="portal-hello">
+          Client portal · <b>{r.client_name}</b>
+        </div>
+      </header>
+
+      <div className="container">
+        <div className="seg" role="tablist">
+          {[
+            ["log", "Log a call"],
+            ["calls", `My calls${calls.length ? ` (${calls.length})` : ""}`],
+            ["jobs", "Job cards"],
+            ["invoices", "Invoices"]
+          ].map(([k, label]) => (
+            <button key={k} role="tab" className={tab === k ? "active" : ""} onClick={() => setTab(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "log" &&
+          (done ? (
+            <div className="form-section portal-done">
+              <div className="portal-tick">✓</div>
+              <h3>Call logged</h3>
+              <p>
+                Your reference is <b>{callRef(done.id)}</b>. We've received it and will be in touch.
+              </p>
+              {company.phone && (
+                <a className="btn btn-primary portal-wa" href={waLink(company.phone, waText)} target="_blank" rel="noreferrer">
+                  Also send it to us on WhatsApp
+                </a>
+              )}
+              <p className="hint">
+                For emergencies please also phone us{company.phone ? ` on ${company.phone}` : ""}.
+              </p>
+              <button className="btn btn-quiet" onClick={() => setDone(null)}>
+                Log another call
+              </button>
+            </div>
+          ) : (
+            <div className="form-section">
+              <h3>Log a call</h3>
+              <div className="field">
+                <label>Where is the problem?</label>
+                <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="e.g. Block C, Unit 14 — kitchen" />
+              </div>
+              <div className="field">
+                <label>What's the problem?</label>
+                <textarea
+                  rows={4}
+                  value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  placeholder="e.g. Geyser leaking from the bottom, water dripping through the ceiling"
+                />
+              </div>
+              <div className="field">
+                <label>How urgent?</label>
+                <div className="urg-pick">
+                  {[
+                    ["normal", "Normal", "Within a few days"],
+                    ["urgent", "Urgent", "Today if possible"],
+                    ["emergency", "Emergency", "No power, no water or flooding"]
+                  ].map(([k, label, sub]) => (
+                    <button key={k} type="button" className={`urg-opt urg-opt-${k}${form.urgency === k ? " on" : ""}`} onClick={() => setForm({ ...form, urgency: k })}>
+                      <b>{label}</b>
+                      <span>{sub}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Your name</label>
+                  <input value={form.contact_name} onChange={(e) => setForm({ ...form, contact_name: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label>Your phone</label>
+                  <input type="tel" inputMode="tel" value={form.contact_phone} onChange={(e) => setForm({ ...form, contact_phone: e.target.value })} />
+                </div>
+              </div>
+              <div className="field">
+                <label>Photos (optional)</label>
+                {photos.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                    {photos.map((p, i) => (
+                      <div key={p.path} style={{ position: "relative" }}>
+                        <StoredImage item={p} style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 8, border: "1px solid var(--line)" }} />
+                        <button type="button" className="photo-x" onClick={() => setPhotos((list) => list.filter((_, j) => j !== i))} aria-label="Remove photo">
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => camRef.current?.click()}>
+                    Take photo
+                  </button>
+                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => fileRef.current?.click()}>
+                    Choose photos
+                  </button>
+                </div>
+                <input ref={camRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={addPhotos} />
+                <input ref={fileRef} type="file" accept="image/*" multiple style={{ display: "none" }} onChange={addPhotos} />
+              </div>
+              {error && <div className="error-msg">{error}</div>}
+              <button className="btn btn-primary" style={{ width: "100%" }} disabled={busy} onClick={submit}>
+                {busy ? "Please wait…" : "Log call"}
+              </button>
+            </div>
+          ))}
+
+        {tab === "calls" &&
+          (calls.length === 0 ? (
+            <div className="empty-state">
+              <div className="big">No calls yet</div>
+              <div>Calls you log appear here so you can follow them up.</div>
+            </div>
+          ) : (
+            <div className="portal-list">
+              {calls.map((c) => (
+                <div key={c.id} className="portal-item">
+                  <div className="portal-item-top">
+                    <b>{callRef(c.id)}</b>
+                    <span className={`status-pill ${CALL_PILL[c.status] || "status-draft"}`}>{CALL_STATUS[c.status] || c.status}</span>
+                  </div>
+                  <div className="hint" style={{ margin: "2px 0 6px" }}>
+                    {new Date(c.created_at).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short" })}
+                    {c.location ? ` · ${c.location}` : ""} · <span className={`urg urg-${c.urgency}`}>{URGENCY[c.urgency]}</span>
+                  </div>
+                  <div style={{ whiteSpace: "pre-wrap" }}>{c.description}</div>
+                </div>
+              ))}
+            </div>
+          ))}
+
+        {tab === "jobs" &&
+          (jobs.length === 0 ? (
+            <div className="empty-state">
+              <div className="big">No job cards yet</div>
+              <div>Job cards for work we've done for you will appear here.</div>
+            </div>
+          ) : (
+            <div className="portal-list">
+              {jobs.map((j) => (
+                <div key={j.id} className="portal-item">
+                  <div className="portal-item-top">
+                    <b>{fmtDate((j.created_at || "").slice(0, 10))}</b>
+                    <button className="btn btn-sm" onClick={() => downloadJobCardPdf(j, company)}>
+                      Download PDF
+                    </button>
+                  </div>
+                  <div className="hint" style={{ margin: "2px 0 6px" }}>
+                    {j.site_address || j.client_name}
+                    {j.technician_name ? ` · ${j.technician_name}` : ""}
+                  </div>
+                  <div>{j.description || "—"}</div>
+                </div>
+              ))}
+            </div>
+          ))}
+
+        {tab === "invoices" &&
+          (invoices.length === 0 ? (
+            <div className="empty-state">
+              <div className="big">No invoices yet</div>
+              <div>Your invoices will appear here once they've been sent.</div>
+            </div>
+          ) : (
+            <div className="portal-list">
+              {invoices.map((d) => {
+                const t = computeTotals(d.items || [], d.tax_enabled ? d.tax_rate : 0);
+                return (
+                  <div key={d.id} className="portal-item">
+                    <div className="portal-item-top">
+                      <b>{d.number}</b>
+                      <span className={`status-pill status-${d.status}`}>{d.status}</span>
+                    </div>
+                    <div className="portal-item-top" style={{ marginTop: 6 }}>
+                      <span className="hint" style={{ margin: 0 }}>
+                        {fmtDate(d.issue_date)} · <b style={{ color: "var(--ink)" }}>R{money(t.total)}</b>
+                      </span>
+                      <button className="btn btn-sm" onClick={() => downloadPdf(d, company)}>
+                        Download PDF
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+
+        <p className="hint" style={{ textAlign: "center", marginTop: 28 }}>
+          {company.name}
+          {company.phone ? ` · ${company.phone}` : ""}
+          {company.email ? ` · ${company.email}` : ""}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 // ---------------- App ----------------
+// A ?portal=<token> link opens the client portal instead of the staff app.
 export default function App() {
+  const token = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("portal") : null;
+  return token ? <ClientPortal token={token} /> : <StaffApp />;
+}
+
+function StaffApp() {
   const [loading, setLoading] = useState(true);
   const [companies, setCompanies] = useState([]);
   const [technicians, setTechnicians] = useState([]);
@@ -3844,6 +4539,9 @@ export default function App() {
   const [retainers, setRetainers] = useState([]);
   const [currentRetainer, setCurrentRetainer] = useState(null);
   const [proposals, setProposals] = useState([]);
+  const [serviceCalls, setServiceCalls] = useState([]);
+  const [currentCall, setCurrentCall] = useState(null);
+  const [jobCardPrefill, setJobCardPrefill] = useState(null);
   const [currentProposal, setCurrentProposal] = useState(null);
   const [view, setViewState] = useState("login");
   // Remember where the user has been so the Back button works everywhere.
@@ -3903,6 +4601,11 @@ export default function App() {
     if (!error) setDocs(data || []);
   }
 
+  async function loadCalls(companyId) {
+    const { data, error } = await supabase.from("service_calls").select("*").eq("company_id", companyId);
+    if (!error) setServiceCalls(data || []);
+  }
+
   async function loadProposals(companyId) {
     const { data, error } = await supabase.from("proposals").select("*").eq("company_id", companyId);
     if (!error) setProposals(data || []);
@@ -3925,6 +4628,7 @@ export default function App() {
       await loadDocs(sessionObj.company.id);
       loadRetainers(sessionObj.company.id);
       loadProposals(sessionObj.company.id);
+      loadCalls(sessionObj.company.id);
       setFilter("all");
       resetView("dashboard");
     } else {
@@ -3937,6 +4641,9 @@ export default function App() {
     setRetainers([]);
     setProposals([]);
     setCurrentProposal(null);
+    setServiceCalls([]);
+    setCurrentCall(null);
+    setJobCardPrefill(null);
     setCurrentRetainer(null);
     setDocs([]);
     setJobCards([]);
@@ -3947,6 +4654,7 @@ export default function App() {
   const isAdmin = session?.role === "admin";
   const isSuperAdmin = isAdmin && !!session?.superAdmin;
   currentUserIsSuperAdmin = isSuperAdmin;
+  openCallsCount = serviceCalls.filter((c) => !["done", "cancelled"].includes(c.status)).length;
   const roleSubtitle = session?.user
     ? `${session.user.name} (${ROLE_LABELS[userRole(session.user)].toLowerCase()})`
     : null;
@@ -3989,6 +4697,7 @@ export default function App() {
   }
 
   function openJobCardForm(prefill) {
+    setJobCardPrefill(null);
     setJobCardFormInitial(prefill || null);
     setView("jobcard-new");
   }
@@ -4112,10 +4821,71 @@ export default function App() {
             issueDate: todayISO(),
             dueDate: plusDays(todayISO(), 14),
             items: [{ desc: `${r.title || "Monthly retainer"} – ${month}`, qty: 1, price: Number(r.monthly_fee) || 0 }],
+            retainerId: r.id,
             taxRate: 0,
             notes: "",
             terms: "Payment due within 14 days."
           });
+        }}
+      />
+    );
+  }
+
+  if (effectiveView === "calls" && isAdmin) {
+    return (
+      <CallList
+        company={company}
+        calls={serviceCalls}
+        onLogout={handleLogout}
+        onEdit={() => setView("settings")}
+        onSection={(k) => {
+          if (k === "calls") loadCalls(company.id);
+          goSection(k);
+        }}
+        onOpen={(c) => {
+          setCurrentCall(c);
+          setView("call-view");
+        }}
+      />
+    );
+  }
+
+  if (effectiveView === "call-view" && currentCall && isAdmin) {
+    const linked = currentCall.job_card_id ? jobCards.find((j) => j.id === currentCall.job_card_id) : null;
+    return (
+      <CallView
+        company={company}
+        call={currentCall}
+        jobCard={linked}
+        onLogout={handleLogout}
+        onEdit={() => setView("settings")}
+        onBack={() => setView("calls")}
+        onChanged={(c) => {
+          setServiceCalls((prev) => prev.map((x) => (x.id === c.id ? c : x)));
+          setCurrentCall(c);
+        }}
+        onDeleted={(id) => {
+          setServiceCalls((prev) => prev.filter((x) => x.id !== id));
+          setCurrentCall(null);
+          setView("calls");
+        }}
+        onCreateJobCard={(c) => {
+          const ret = retainers.find((x) => x.id === c.retainer_id);
+          setJobCardFormInitial(null);
+          setJobCardPrefill({
+            service_call_id: c.id,
+            retainer_id: c.retainer_id,
+            client_name: c.client_name,
+            site_address: [c.location, ret && ret.client_address].filter(Boolean).join("\n"),
+            description:
+              c.description +
+              `\n\nLogged by ${c.contact_name || "client"}${c.contact_phone ? " (" + c.contact_phone + ")" : ""} · ${callRef(c.id)} · ${URGENCY[c.urgency] || "Normal"}`
+          });
+          setView("jobcard-new");
+        }}
+        onOpenJobCard={(j) => {
+          setCurrentJobCard(j);
+          setView("jobcard-view");
         }}
       />
     );
@@ -4321,13 +5091,37 @@ export default function App() {
   if (effectiveView === "jobcard-new") {
     return (
       <JobCardForm
+        key={jobCardPrefill ? "call-" + jobCardPrefill.service_call_id : jobCardFormInitial ? jobCardFormInitial.id : "new"}
         company={company}
         technician={session.user || null}
         initial={jobCardFormInitial}
+        prefill={jobCardPrefill}
+        assignOptions={
+          isAdmin
+            ? technicians.filter((t) => t.company_id === company.id || userRole(t) === "super_admin").sort((a, b) => a.name.localeCompare(b.name))
+            : null
+        }
         subtitle={roleSubtitle}
         onLogout={handleLogout}
-        onCancel={() => setView(jobCardFormInitial ? "jobcard-view" : "jobcards")}
-        onSaved={(saved) => {
+        onCancel={() => {
+          const fromCall = jobCardPrefill;
+          setJobCardPrefill(null);
+          setView(fromCall ? "call-view" : jobCardFormInitial ? "jobcard-view" : "jobcards");
+        }}
+        onSaved={async (saved) => {
+          if (jobCardPrefill && jobCardPrefill.service_call_id) {
+            const { data: updatedCall } = await supabase
+              .from("service_calls")
+              .update({ job_card_id: saved.id, status: "assigned", updated_at: new Date().toISOString() })
+              .eq("id", jobCardPrefill.service_call_id)
+              .select()
+              .single();
+            if (updatedCall) {
+              setServiceCalls((prev) => prev.map((c) => (c.id === updatedCall.id ? updatedCall : c)));
+              setCurrentCall(updatedCall);
+            }
+            setJobCardPrefill(null);
+          }
           setJobCards((prev) => {
             const exists = prev.some((jc) => jc.id === saved.id);
             return exists ? prev.map((jc) => (jc.id === saved.id ? saved : jc)) : [...prev, saved];
