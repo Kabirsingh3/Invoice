@@ -58,11 +58,13 @@ function contextBlock(company, retainer) {
 
 THE BUSINESS (the "Service Provider"):
 Name: ${company?.name || ""}
+Tagline: ${company?.tagline || ""}
 Address: ${company?.address || ""}
 Email: ${company?.email || ""}
 Phone: ${company?.phone || ""}
+Website: ${company?.website || ""}
 
-CURRENT DETAILS OF THIS RETAINER
+CURRENT DETAILS
 ${JSON.stringify(
     {
       title: retainer?.title || "",
@@ -119,6 +121,79 @@ FORMAT (the app turns this into a PDF)
 - Section headings on their own line starting with "## " (e.g. "## 3. Scope of Services").
 - Numbered clauses like "3.1 ..." on their own lines. Blank line between paragraphs.
 - No title line and no signature block; the app adds those.`;
+}
+
+// ---------------- Business proposals ----------------
+const PROPOSAL_FACTS = `WHAT THE BUSINESS DOES (use this; do not invent other services)
+- One team for plumbing and electrical work, for homes, businesses and complexes/body corporates in Midrand and Johannesburg (Gauteng).
+- Qualified plumbers and electricians.
+- Electrical: fault finding and power failures, DB boards, wiring, plug points, lighting, geyser electrical work, electrical certificates of compliance (COCs).
+- Plumbing: leaks and burst pipes, geyser repairs and replacements, taps, toilets, drains, hidden leak detection.
+RULES
+- Do NOT mention plumbing certificates of compliance, PIRB, or any personal qualifications or training programmes.
+- Never invent prices, rates, response times, guarantees, years in business, client names, testimonials, insurance, BEE level or registration numbers. Use only what the owner tells you; where something is unknown write "_____________".`;
+
+function proposalChatPrompt(company, proposal, provider) {
+  return `You are a business-writing assistant built into the quoting app of a South African plumbing and electrical contracting business. You help the owner write a professional business proposal for a prospective client.
+${contextBlock(company, proposal)}
+
+${PROPOSAL_FACTS}
+
+PROPOSAL STATUS: ${proposal?.agreement_text ? "A proposal has already been written (the owner can see it on the Proposal tab)." : "No proposal written yet."}
+
+THE PROPOSAL MUST COVER
+1. Who we are and what we do (plumbing and electrical, one team).
+2. How we charge: the owner's call-out fee, hourly/labour rates, how materials are charged, after-hours rates, quoting for larger jobs, payment terms, VAT status.
+3. The monthly retainer option: what it includes (e.g. scheduled maintenance visits, a number of call-outs, priority response, inspections), the suggested monthly fee and term.
+4. How the retainer helps the client: fewer emergencies through preventive maintenance, priority response, predictable monthly costs, one contact for plumbing and electrical, records of work done, compliance (electrical COCs).
+5. Next steps.
+
+YOUR JOB
+- Ask short, specific questions (at most 3 at a time) for what you need: who the client is (homeowner, business, body corporate/complex), its size (units, blocks, sites), the problems they have, and the owner's rates and terms. Never guess the owner's rates.
+- If the owner wants a general proposal for any client, write it without a named client.
+- If the owner asks you to suggest a retainer price, use sensible South African market assumptions, show the workings, and say clearly they are suggestions.
+- Fill in the details fields whenever you know them (title, client details, monthly_fee = suggested monthly retainer, term_months).
+- The proposal itself is written by a separate step of the app, NOT in your reply. Never paste proposal text into your reply. When you have enough information, or the owner asks for the proposal or a change to it, set "write_agreement" to true and put everything the proposal must contain in "agreement_instructions" (client, problems, services, every rate and term the owner gave, retainer contents and fee, tone, any change asked for). In your reply say briefly that you're writing/updating it now.
+
+REPLY STYLE
+The owner reads this on a phone. Keep replies short and practical. Use simple lists with "-". No markdown bold.
+
+${
+    provider === "gemini"
+      ? `Always answer with a single JSON object: "reply" (string, required), "fields" (object with only the details you set or change: title, client_name, client_address, client_email, monthly_fee as a number, start_date as YYYY-MM-DD, term_months as a whole number), "write_agreement" (boolean), "agreement_instructions" (string).`
+      : `Always answer by calling the "respond" tool.`
+  }`;
+}
+
+function proposalWritePrompt(company, proposal) {
+  return `You write business proposals for a South African plumbing and electrical contracting business.
+${contextBlock(company, proposal)}
+
+${PROPOSAL_FACTS}
+
+CURRENT PROPOSAL TEXT:
+${proposal?.agreement_text ? proposal.agreement_text.slice(0, 30000) : "(none yet — write a new one)"}
+
+TASK
+Write the COMPLETE proposal, following the instructions you are given. If there is a current proposal, keep everything the instructions don't change.
+Write to the client in a warm, confident, plain-English, professional tone ("we" for the business, "you" for the client). Persuasive but honest: no exaggerated claims.
+Suggested sections (adapt to the client):
+## Introduction
+## About us
+## Our services
+## How we charge
+## Monthly retainer option
+## How a retainer helps you
+## Why choose us
+## Next steps
+Use short paragraphs and "- " bullet points. Put rates in clear bullet points, e.g. "- Call-out fee: R___". State whether prices include or exclude VAT if known. Mention that the proposal is valid for 30 days.
+
+FORMAT (the app turns this into a PDF)
+- Output ONLY the proposal text: no notes to the owner, no code fences.
+- Plain text. No markdown bold, italics or tables.
+- Section headings on their own line starting with "## ".
+- Bullet points start with "- ". Blank line between paragraphs.
+- No title line, no signature block and no letterhead; the app adds those.`;
 }
 
 const RESPOND_TOOL = {
@@ -305,6 +380,8 @@ export default async function handler(req, res) {
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};
     const { auth, company, retainer, messages } = body;
+    const isProposal = body.kind === "proposal";
+    const docWord = isProposal ? "proposal" : "agreement";
 
     if (!(await isAdmin(auth))) {
       res.status(401).json({ error: "Only admins can use the AI assistant. Sign out and back in, then try again." });
@@ -331,29 +408,29 @@ export default async function handler(req, res) {
 
     if (body.mode === "agreement") {
       // Write the full agreement as plain text (more reliable than inside JSON).
-      const instructions = (body.instructions || "").slice(0, 6000) || "Write the agreement based on the details and the conversation.";
+      const instructions = (body.instructions || "").slice(0, 6000) || `Write the ${docWord} based on the details and the conversation.`;
       const recent = convo.slice(-12).map((m) => `${m.role === "user" ? "Owner" : "Assistant"}: ${m.content}`).join("\n\n");
-      const ask = [{ role: "user", content: `CONVERSATION SO FAR:\n${recent}\n\nINSTRUCTIONS FOR THE AGREEMENT:\n${instructions}` }];
-      const sys = agreementPrompt(company, retainer);
+      const ask = [{ role: "user", content: `CONVERSATION SO FAR:\n${recent}\n\nINSTRUCTIONS FOR THE ${docWord.toUpperCase()}:\n${instructions}` }];
+      const sys = isProposal ? proposalWritePrompt(company, retainer) : agreementPrompt(company, retainer);
       const r = provider === "gemini" ? await callGemini(sys, ask, true) : await callClaude(sys, ask, true);
       if (r.error) {
         res.status(r.status || 502).json({ error: r.error });
         return;
       }
       if (r.truncated) {
-        res.status(502).json({ error: "The agreement came out too long and got cut off. Try again, or ask for a shorter agreement." });
+        res.status(502).json({ error: `The ${docWord} came out too long and got cut off. Try again, or ask for a shorter ${docWord}.` });
         return;
       }
       const text = (r.text || "").replace(/^```[a-z]*\s*|\s*```$/gi, "").trim();
       if (text.length < 200) {
-        res.status(502).json({ error: "The AI didn't return a full agreement. Please try again." });
+        res.status(502).json({ error: `The AI didn't return a full ${docWord}. Please try again.` });
         return;
       }
       res.status(200).json({ agreement_text: text });
       return;
     }
 
-    const system = chatPrompt(company, retainer, provider);
+    const system = isProposal ? proposalChatPrompt(company, retainer, provider) : chatPrompt(company, retainer, provider);
     const result = provider === "gemini" ? await callGemini(system, convo) : await callClaude(system, convo);
     if (result.error) {
       res.status(result.status || 502).json({ error: result.error });
