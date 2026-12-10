@@ -443,3 +443,8 @@ html[data-theme="dark"] .urg-emergency{background:#3A1A1A;color:#FF7A6E;}
 .copy-panel{margin-bottom:16px;}
 @media(max-width:520px){.urg-pick{grid-template-columns:1fr;}.urg-opt{min-height:0;}}
 a.btn{text-decoration:none;}
+.signed-box{margin-bottom:16px;}
+.signed-box.on{border-color:#2E7D4F;box-shadow:inset 4px 0 0 #2E7D4F;}
+.signed-box.on .switch.on{background:#2E7D4F;}
+.portal-wa-sm{background:#1FA855;border-color:#1FA855;}
+.portal-wa-sm:hover{background:#178A45;border-color:#178A45;}

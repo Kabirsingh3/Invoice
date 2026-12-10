@@ -3629,6 +3629,20 @@ function RetainerEditor({ company, initial, aiAuth, onLogout, onEdit, onBack, on
           </div>
         </div>
 
+        {kind === "retainer" && (
+          <SignedToggle
+            r={r}
+            company={company}
+            saving={saving}
+            onChange={async (fields) => {
+              const next = { ...latest.current, ...fields };
+              setR(next);
+              latest.current = next;
+              await save(next, true);
+            }}
+          />
+        )}
+
         <div className="seg" role="tablist">
           {[
             ["assistant", "Assistant"],
@@ -3909,6 +3923,80 @@ function newToken() {
   const a = crypto.randomUUID().replace(/-/g, "");
   const b = crypto.randomUUID().replace(/-/g, "");
   return (a + b).slice(0, 40);
+}
+
+// "Client signed" switch at the top of a retainer: on = Active + portal link
+// created; off = back to Draft and the link stops working.
+function SignedToggle({ r, company, saving, onChange }) {
+  const [copied, setCopied] = useState(false);
+  const on = r.status === "active";
+  const link = on && r.portal_enabled && r.portal_token ? portalUrl(r.portal_token) : "";
+  async function toggle() {
+    if (on) {
+      if (!confirm("Switch this retainer off? It goes back to Draft and the client's call-logging link stops working.")) return;
+      await onChange({ status: "draft", portal_enabled: false, portal_token: r.portal_token || null });
+    } else {
+      if (!r.client_name) {
+        alert("Add the client's name on the Details tab first.");
+        return;
+      }
+      await onChange({ status: "active", portal_enabled: true, portal_token: r.portal_token || newToken() });
+    }
+  }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      prompt("Copy this link:", link);
+    }
+  }
+  const msg =
+    `Hi ${r.client_name || ""}, thank you for signing your retainer with ${company.name}. ` +
+    `Here is your private link to log call-outs, follow up on your calls and download your job cards and invoices:\n${link}`;
+  return (
+    <div className={`form-section signed-box${on ? " on" : ""}`}>
+      <div className="switch-row">
+        <div>
+          <div className="switch-title">{on ? "Signed · Active" : "Client signed?"}</div>
+          <div className="hint" style={{ margin: 0 }}>
+            {on ? "The client can log calls with their link." : "Switch on when the client signs. This makes the retainer Active and creates their call-logging link."}
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label="Client signed, retainer active"
+          className={`switch${on ? " on" : ""}`}
+          disabled={saving}
+          onClick={toggle}
+        >
+          <span />
+        </button>
+      </div>
+      {link && (
+        <>
+          <div className="portal-link">{link}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <a
+              className="btn btn-sm btn-primary portal-wa-sm"
+              href={r.client_phone ? waLink(r.client_phone, msg) : `https://wa.me/?text=${encodeURIComponent(msg)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Send link on WhatsApp
+            </a>
+            <button className="btn btn-sm" onClick={copy}>
+              {copied ? "Copied ✓" : "Copy link"}
+            </button>
+          </div>
+          {!r.client_phone && <p className="hint">Tip: add the client's cellphone on the Details tab to send it straight to them.</p>}
+        </>
+      )}
+    </div>
+  );
 }
 
 function PortalSettings({ r, company, saving, onChange }) {
