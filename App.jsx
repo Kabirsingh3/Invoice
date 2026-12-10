@@ -2080,9 +2080,62 @@ function DocumentForm({ company, initial, onCancel, onSaved, onUpdated, onLogout
 }
 
 // ---------------- View document ----------------
-function DocumentView({ company, doc, onBack, onLogout, onEdit, onEditDoc, onChanged, onDeleted, onConvert }) {
+function DocumentView({ company, doc, onBack, onLogout, onEdit, onEditDoc, onChanged, onDeleted, onConvert, copyTargets = [], onCopied }) {
   const totals = computeTotals(doc.items, doc.tax_enabled ? doc.tax_rate : 0);
   const isQuote = doc.type === "quote";
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copyTo, setCopyTo] = useState(copyTargets[0]?.id || "");
+  const [copyType, setCopyType] = useState(doc.type);
+  const [copying, setCopying] = useState(false);
+
+  // Copy this quote/invoice into another company as a new draft with that
+  // company's next number. The original stays exactly as it is.
+  async function copyToCompany() {
+    const target = copyTargets.find((c) => c.id === copyTo);
+    if (!target) return;
+    setCopying(true);
+    try {
+      // Read the target's counters fresh so two copies never get the same number.
+      const { data: fresh, error: readErr } = await supabase.from("companies").select("*").eq("id", target.id).single();
+      if (readErr) throw readErr;
+      const number = nextNumber(fresh, copyType);
+      const issue = todayISO();
+      const { data: newDoc, error: insErr } = await supabase
+        .from("documents")
+        .insert({
+          company_id: fresh.id,
+          type: copyType,
+          number,
+          status: "draft",
+          client_name: doc.client_name,
+          client_address: doc.client_address || "",
+          client_email: doc.client_email || "",
+          issue_date: issue,
+          due_date: plusDays(issue, 14),
+          items: doc.items,
+          tax_enabled: doc.tax_enabled,
+          tax_rate: doc.tax_rate || 0,
+          notes: doc.notes || "",
+          terms: doc.terms || ""
+        })
+        .select()
+        .single();
+      if (insErr) throw insErr;
+      const counterField = copyType === "quote" ? "quote_counter" : "invoice_counter";
+      const { data: updatedTarget } = await supabase
+        .from("companies")
+        .update({ [counterField]: (fresh[counterField] || 1) + 1 })
+        .eq("id", fresh.id)
+        .select()
+        .single();
+      setCopyOpen(false);
+      onCopied && onCopied(newDoc, updatedTarget || fresh);
+    } catch (err) {
+      alert("Couldn't copy: " + (err.message || String(err)));
+    } finally {
+      setCopying(false);
+    }
+  }
   const statusOptions = isQuote ? ["draft", "sent", "accepted", "declined"] : ["draft", "sent", "paid"];
 
   async function changeStatus(status) {
@@ -2120,6 +2173,11 @@ function DocumentView({ company, doc, onBack, onLogout, onEdit, onEditDoc, onCha
             <button className="btn btn-sm" onClick={() => onEditDoc(doc)}>
               Edit
             </button>
+            {copyTargets.length > 0 && (
+              <button className="btn btn-sm" onClick={() => setCopyOpen((v) => !v)}>
+                Copy to company
+              </button>
+            )}
           </div>
           <div className="doc-actions-left">
             <button className="btn btn-primary btn-sm" onClick={() => downloadPdf(doc, company)}>
@@ -2130,6 +2188,43 @@ function DocumentView({ company, doc, onBack, onLogout, onEdit, onEditDoc, onCha
             </button>
           </div>
         </div>
+
+        {copyOpen && (
+          <div className="form-section copy-panel">
+            <h3>Copy {doc.number} to another company</h3>
+            <p className="hint" style={{ marginTop: 0 }}>
+              Makes a new draft with the same client and items under the other company, with its own number, logo and
+              details. This {isQuote ? "quote" : "invoice"} stays as it is.
+            </p>
+            <div className="field-row">
+              <div className="field">
+                <label>Copy to</label>
+                <select value={copyTo} onChange={(e) => setCopyTo(e.target.value)}>
+                  {copyTargets.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>As a</label>
+                <select value={copyType} onChange={(e) => setCopyType(e.target.value)}>
+                  <option value="quote">Quote</option>
+                  <option value="invoice">Invoice</option>
+                </select>
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button className="btn btn-primary" disabled={copying || !copyTo} onClick={copyToCompany}>
+                {copying ? "Copying…" : "Copy"}
+              </button>
+              <button className="btn btn-quiet" onClick={() => setCopyOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="sheet">
           <div className="sheet-head">
@@ -4175,6 +4270,21 @@ export default function App() {
       <DocumentView
         company={company}
         doc={currentDoc}
+        copyTargets={isSuperAdmin ? companies.filter((c) => c.id !== company.id) : []}
+        onCopied={async (newDoc, target) => {
+          setCompanies((prev) => prev.map((c) => (c.id === target.id ? target : c)));
+          const canSwitch = session.user && userRole(session.user) === "super_admin";
+          if (
+            canSwitch &&
+            confirm(`Copied to ${target.name} as ${newDoc.number}.\n\nOpen it now? (You'll switch to ${target.name}.)`)
+          ) {
+            await handleLoggedIn({ ...session, company: target });
+            setCurrentDoc(newDoc);
+            setView("viewdoc");
+          } else if (!canSwitch) {
+            alert(`Copied to ${target.name} as ${newDoc.number}. Sign in to ${target.name} to see it.`);
+          }
+        }}
         onLogout={handleLogout}
         onEdit={() => setView("settings")}
         onEditDoc={(d) => {
