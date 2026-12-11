@@ -1246,6 +1246,162 @@ function AuthLayout({ children }) {
   );
 }
 
+// ---------------- App shell: sidebar (computer) / bottom bar (phone) ----------------
+const NAV_ICON_PATHS = {
+  overview: "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
+  documents: "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6",
+  jobcards: "M9 4h6v3H9zM7 5H5v16h14V5h-2M9 12l2 2 4-4",
+  calls: "M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11 11 0 0 0 3.6.6 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11 11 0 0 0 .6 3.6 1 1 0 0 1-.25 1z",
+  retainers: "M20 11a8 8 0 0 0-14.9-4M4 4v4h4M4 13a8 8 0 0 0 14.9 4M20 20v-4h-4",
+  proposals: "M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z",
+  technicians: "M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6M22 19v-1a4 4 0 0 0-3-3.9M16 4.1a3 3 0 0 1 0 5.8",
+  settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"
+};
+function NavIcon({ name, size = 20 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={NAV_ICON_PATHS[name] || NAV_ICON_PATHS.more} />
+    </svg>
+  );
+}
+const NAV_LABELS = {
+  overview: "Dashboard",
+  documents: "Quotes & Invoices",
+  jobcards: "Job Cards",
+  calls: "Calls",
+  retainers: "Retainers",
+  proposals: "Proposals",
+  technicians: "Users",
+  settings: "Settings"
+};
+const NAV_SHORT = { overview: "Home", documents: "Quotes", jobcards: "Jobs", calls: "Calls" };
+const PAGE_SUB = {
+  documents: "Create, send and track quotes and invoices",
+  jobcards: "Every job from call-out to sign-off",
+  calls: "Calls logged by your retainer clients",
+  retainers: "Monthly maintenance agreements",
+  proposals: "Win new clients with professional proposals",
+  technicians: "Logins, roles and passwords"
+};
+// Set by <StaffApp> on every render.
+let appShell = { show: false, active: "", go: () => {}, onLogout: null, company: null };
+
+function navItems() {
+  const items = ["overview", "documents", "jobcards", "calls", "retainers", "proposals"];
+  if (currentUserIsSuperAdmin) items.push("technicians");
+  items.push("settings");
+  return items;
+}
+
+function SideNav() {
+  const sh = appShell;
+  return (
+    <aside className="sidenav">
+      <div className="sidenav-brand">
+        <JobflowLogo size={34} />
+        <div>
+          <JobflowWordmark />
+          <div className="sidenav-co">{sh.company?.name}</div>
+        </div>
+      </div>
+      <nav className="sidenav-list">
+        {navItems().map((k) => (
+          <button key={k} className={`sidenav-item${sh.active === k ? " on" : ""}`} onClick={() => sh.go(k)}>
+            <NavIcon name={k} />
+            <span>{NAV_LABELS[k]}</span>
+            {k === "calls" && openCallsCount > 0 && <em className="nav-badge">{openCallsCount}</em>}
+          </button>
+        ))}
+      </nav>
+      <div className="sidenav-foot">
+        <ThemeToggle className="sidenav-item theme-row" />
+        {sh.onLogout && (
+          <button className="sidenav-item" onClick={sh.onLogout}>
+            <NavIcon name="logout" />
+            <span>Sign out</span>
+          </button>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function BottomNav() {
+  const sh = appShell;
+  const [more, setMore] = useState(false);
+  const primary = ["overview", "documents", "jobcards", "calls"];
+  const rest = navItems().filter((k) => !primary.includes(k));
+  const restActive = rest.includes(sh.active);
+  return (
+    <>
+      <nav className="bottomnav">
+        {primary.map((k) => (
+          <button key={k} className={`bn-item${sh.active === k ? " on" : ""}`} onClick={() => sh.go(k)}>
+            <span className="bn-ico">
+              <NavIcon name={k} size={22} />
+              {k === "calls" && openCallsCount > 0 && <em className="nav-badge">{openCallsCount}</em>}
+            </span>
+            <span>{NAV_SHORT[k]}</span>
+          </button>
+        ))}
+        <button className={`bn-item${restActive || more ? " on" : ""}`} onClick={() => setMore(true)}>
+          <span className="bn-ico">
+            <NavIcon name="more" size={22} />
+          </span>
+          <span>More</span>
+        </button>
+      </nav>
+      {more && (
+        <div className="sheet-backdrop" onClick={() => setMore(false)}>
+          <div className="sheet-card" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-grab" />
+            {rest.map((k) => (
+              <button
+                key={k}
+                className={`sheet-item${sh.active === k ? " on" : ""}`}
+                onClick={() => {
+                  setMore(false);
+                  sh.go(k);
+                }}
+              >
+                <NavIcon name={k} />
+                <span>{NAV_LABELS[k]}</span>
+              </button>
+            ))}
+            {sh.onLogout && (
+              <button
+                className="sheet-item danger"
+                onClick={() => {
+                  setMore(false);
+                  sh.onLogout();
+                }}
+              >
+                <NavIcon name="logout" />
+                <span>Sign out</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function AppNav() {
+  useEffect(() => {
+    document.body.classList.add("shell");
+    return () => document.body.classList.remove("shell");
+  }, []);
+  return (
+    <>
+      <SideNav />
+      <BottomNav />
+    </>
+  );
+}
+
 // Navigation set by <App> on every render (Back / Home buttons in the top bar).
 let appNav = { onBack: null, onHome: null, atHome: true };
 
@@ -1253,6 +1409,8 @@ function Topbar({ company, onLogout, onEdit, subtitle }) {
   const nav = appNav;
   const showNav = !!company && !nav.atHome;
   return (
+    <>
+    {company && appShell.show && <AppNav />}
     <header className="topbar">
       <div className="topbar-row">
         <button
@@ -1293,6 +1451,7 @@ function Topbar({ company, onLogout, onEdit, subtitle }) {
         </nav>
       )}
     </header>
+    </>
   );
 }
 
@@ -1772,24 +1931,14 @@ function userRole(u) {
 let currentUserIsSuperAdmin = false;
 let openCallsCount = 0;
 
-function AdminTabs({ active, onChange }) {
-  const tabs = [
-    ["overview", "Dashboard"],
-    ["documents", "Quotes & Invoices"],
-    ["jobcards", "Job Cards"],
-    ["calls", openCallsCount ? `Calls (${openCallsCount})` : "Calls"],
-    ["retainers", "Retainers"],
-    ["proposals", "Proposals"]
-  ];
-  if (currentUserIsSuperAdmin) tabs.push(["technicians", "Users"]);
+function AdminTabs({ active }) {
+  // Navigation now lives in the sidebar / bottom bar; this shows the page title.
+  if (active === "overview") return null;
   return (
-    <div className="tabs">
-      {tabs.map(([key, label]) => (
-        <button key={key} className={`tab tab-${key} ${active === key ? "active" : ""}`} onClick={() => onChange(key)}>
-          {label}
-        </button>
-      ))}
-    </div>
+    <header className="page-head">
+      <h1>{NAV_LABELS[active] || ""}</h1>
+      {PAGE_SUB[active] && <p>{PAGE_SUB[active]}</p>}
+    </header>
   );
 }
 
@@ -5744,6 +5893,34 @@ function StaffApp() {
   function confirmLeave() {
     return !FORM_VIEWS.includes(viewRef.current) || confirm("Leave this page? Anything you haven't saved will be lost.");
   }
+  const SECTION_OF = {
+    overview: "overview",
+    dashboard: "documents",
+    viewdoc: "documents",
+    newdoc: "documents",
+    jobcards: "jobcards",
+    "jobcard-view": "jobcards",
+    "jobcard-new": "jobcards",
+    calls: "calls",
+    "call-view": "calls",
+    retainers: "retainers",
+    "retainer-edit": "retainers",
+    proposals: "proposals",
+    "proposal-edit": "proposals",
+    technicians: "technicians",
+    settings: "settings"
+  };
+  appShell = {
+    show: isAdmin,
+    active: SECTION_OF[effectiveView] || "",
+    company,
+    onLogout: handleLogout,
+    go: (k) => {
+      if (!confirmLeave()) return;
+      if (k === "overview") resetView("overview");
+      else goSection(k);
+    }
+  };
   appNav = {
     atHome: effectiveView === homeView,
     onHome: () => {
