@@ -1774,6 +1774,7 @@ let openCallsCount = 0;
 
 function AdminTabs({ active, onChange }) {
   const tabs = [
+    ["overview", "Dashboard"],
     ["documents", "Quotes & Invoices"],
     ["jobcards", "Job Cards"],
     ["calls", openCallsCount ? `Calls (${openCallsCount})` : "Calls"],
@@ -5103,6 +5104,334 @@ function ClientPortal({ token }) {
   );
 }
 
+// ---------------- Home dashboard (admins) ----------------
+const CHART_COLORS = ["#3A86FF", "#F0A836", "#2EC4B6", "#8338EC", "#FF3D7F", "#FF8A00", "#7FB2FF", "#9BA7B5"];
+const isoDay = (iso) => (iso ? String(iso).slice(0, 10) : "");
+const daysAgo = (iso) => (iso ? (Date.now() - new Date(iso).getTime()) / 86400000 : 0);
+const jcRef = (jc) => "JC-" + String(jc.id || "").slice(0, 8).toUpperCase();
+function localISO(d = new Date()) {
+  const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  return z.toISOString().slice(0, 10);
+}
+function localDayOf(iso) {
+  return iso ? localISO(new Date(iso)) : "";
+}
+
+function Donut({ data, size = 120 }) {
+  const total = data.reduce((s, d) => s + d.value, 0) || 1;
+  const r = 40;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" className="donut" aria-hidden="true">
+      <circle cx="50" cy="50" r={r} fill="none" stroke="var(--line)" strokeWidth="18" />
+      {data.map((d, i) => {
+        const len = (d.value / total) * c;
+        const el = (
+          <circle
+            key={i}
+            cx="50"
+            cy="50"
+            r={r}
+            fill="none"
+            stroke={d.color}
+            strokeWidth="18"
+            strokeDasharray={`${Math.max(len - 1.2, 0.01)} ${c}`}
+            strokeDashoffset={-offset}
+            transform="rotate(-90 50 50)"
+          />
+        );
+        offset += len;
+        return el;
+      })}
+    </svg>
+  );
+}
+
+function groupTop(items, keyFn, max = 6) {
+  const m = new Map();
+  items.forEach((it) => {
+    const k = keyFn(it) || "—";
+    m.set(k, (m.get(k) || 0) + 1);
+  });
+  const all = [...m.entries()].sort((a, b) => b[1] - a[1]);
+  const top = all.slice(0, max).map(([label, value]) => ({ label, value }));
+  const rest = all.slice(max);
+  if (rest.length) top.push({ label: `Other (${rest.length})`, value: rest.reduce((s, [, v]) => s + v, 0), others: rest.map(([l]) => l) });
+  return top.map((d, i) => ({ ...d, color: CHART_COLORS[i % CHART_COLORS.length] }));
+}
+
+function Overview({ company, me, docs, jobCards, calls, retainers, proposals, onLogout, onEdit, onSection, onRefresh, onOpenJob, onOpenDoc, onOpenCall, onNewDoc, onNewJob }) {
+  const [day, setDay] = useState(localISO());
+  const [refreshing, setRefreshing] = useState(false);
+  const name = me ? me.name : company.name;
+
+  // Completed job cards that haven't been invoiced yet.
+  const pending = jobCards.filter((j) => j.completed_at && !j.invoice_id);
+  const overdue = pending.filter((j) => daysAgo(j.completed_at) >= 7);
+  const onSiteNow = jobCards.filter((j) => j.arrived_at && !j.completed_at);
+  const openCalls = calls.filter((c) => !["done", "cancelled"].includes(c.status));
+  const unpaid = docs.filter((d) => d.type === "invoice" && d.status === "sent");
+  const unpaidTotal = unpaid.reduce((s, d) => s + computeTotals(d.items || [], d.tax_enabled ? d.tax_rate : 0).total, 0);
+  const quotesWaiting = docs.filter((d) => d.type === "quote" && d.status === "sent");
+  const activeRet = retainers.filter((r) => r.status === "active");
+  const retIncome = activeRet.reduce((s, r) => s + Number(r.monthly_fee || 0), 0);
+
+  const byTech = groupTop(pending, (j) => j.technician_name, 4);
+  const byClient = groupTop(pending, (j) => j.client_name, 7);
+  const maxClient = Math.max(1, ...byClient.map((d) => d.value));
+
+  const logged = jobCards.filter((j) => localDayOf(j.created_at) === day);
+  const completed = jobCards.filter((j) => localDayOf(j.completed_at) === day);
+  const invoicedDay = docs.filter((d) => d.type === "invoice" && isoDay(d.issue_date) === day);
+  const callsDay = calls.filter((c) => localDayOf(c.created_at) === day);
+
+  // Invoices raised per day, last 14 days.
+  const bars = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    const k = localISO(d);
+    const dayDocs = docs.filter((x) => x.type === "invoice" && isoDay(x.issue_date) === k);
+    bars.push({
+      k,
+      label: d.toLocaleDateString("en-ZA", { day: "2-digit", month: "short" }),
+      count: dayDocs.length,
+      total: dayDocs.reduce((s, x) => s + computeTotals(x.items || [], x.tax_enabled ? x.tax_rate : 0).total, 0)
+    });
+  }
+  const maxBar = Math.max(1, ...bars.map((b) => b.total));
+
+  async function refresh() {
+    setRefreshing(true);
+    await onRefresh();
+    setRefreshing(false);
+  }
+
+  const dayLabel = new Date(day + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
+
+  return (
+    <>
+      <Topbar company={company} onLogout={onLogout} onEdit={onEdit} />
+      <div className="container">
+        <AdminTabs active="overview" onChange={onSection} />
+
+        <div className="ov-head">
+          <div>
+            <h1>Dashboard</h1>
+            <p>
+              {new Date().toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · Welcome back, {name}
+            </p>
+          </div>
+          <button className="btn btn-sm" disabled={refreshing} onClick={refresh}>
+            <span className={refreshing ? "spin" : ""}>⟳</span> {refreshing ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+
+        <div className="ov-quick">
+          <button className="btn btn-sm btn-primary" onClick={() => onNewDoc("quote")}>
+            + Quote
+          </button>
+          <button className="btn btn-sm btn-primary" onClick={() => onNewDoc("invoice")}>
+            + Invoice
+          </button>
+          <button className="btn btn-sm btn-primary" onClick={onNewJob}>
+            + Job card
+          </button>
+        </div>
+
+        <div className="ov-stats">
+          <button className="ov-stat" onClick={() => onSection("calls")}>
+            <span className="ov-ico" style={{ background: "rgba(46,196,182,0.16)", color: "#2EC4B6" }}>☎</span>
+            <b>{openCalls.length}</b>
+            <span>Open calls</span>
+          </button>
+          <button className="ov-stat" onClick={() => onSection("jobcards")}>
+            <span className="ov-ico" style={{ background: "rgba(240,168,54,0.16)", color: "#F0A836" }}>⚑</span>
+            <b>{onSiteNow.length}</b>
+            <span>On site now</span>
+          </button>
+          <button className="ov-stat" onClick={() => onSection("documents")}>
+            <span className="ov-ico" style={{ background: "rgba(255,122,110,0.16)", color: "#FF7A6E" }}>R</span>
+            <b>R{money(unpaidTotal)}</b>
+            <span>Unpaid ({unpaid.length})</span>
+          </button>
+          <button className="ov-stat" onClick={() => onSection("retainers")}>
+            <span className="ov-ico" style={{ background: "rgba(127,178,255,0.16)", color: "#7FB2FF" }}>↻</span>
+            <b>R{money(retIncome)}</b>
+            <span>Retainers / month ({activeRet.length})</span>
+          </button>
+        </div>
+
+        <section className="ov-card">
+          <div className="ov-card-head">
+            <h2>Pending invoice</h2>
+            <p>Completed job cards not invoiced yet</p>
+          </div>
+          <div className="ov-big">
+            <span className="ov-ico lg" style={{ background: "rgba(240,168,54,0.16)", color: "#F0A836" }}>▤</span>
+            <div>
+              <b>{pending.length}</b>
+              <span>Pending invoice</span>
+            </div>
+          </div>
+          {pending.length > 0 && (
+            <div className="ov-panel ov-donut-row">
+              <Donut data={byTech} />
+              <div>
+                <div className="ov-label">Pending by technician</div>
+                {byTech.map((d) => (
+                  <div key={d.label} className="ov-legend">
+                    <i style={{ background: d.color }} /> {d.label} <b>{d.value}</b>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="ov-mini">
+            <div>
+              <span className="ov-ico" style={{ background: "rgba(255,122,110,0.16)", color: "#FF7A6E" }}>!</span>
+              <b>{overdue.length}</b>
+              <span>Overdue (7d+)</span>
+            </div>
+            <div>
+              <span className="ov-ico" style={{ background: "rgba(155,167,181,0.16)", color: "#9BA7B5" }}>?</span>
+              <b>{quotesWaiting.length}</b>
+              <span>Quotes awaiting reply</span>
+            </div>
+            <div>
+              <span className="ov-ico" style={{ background: "rgba(185,140,255,0.16)", color: "#B98CFF" }}>✎</span>
+              <b>{proposals.filter((p) => p.status === "sent").length}</b>
+              <span>Proposals sent</span>
+            </div>
+          </div>
+          {pending.length > 0 && (
+            <div className="ov-panel">
+              <div className="ov-label">Pending by client</div>
+              {byClient.map((d) => (
+                <div key={d.label} className="ov-bar" title={d.others ? d.others.join(", ") : d.label}>
+                  <span className="ov-bar-label">{d.label}</span>
+                  <span className="ov-bar-track">
+                    <span className="ov-bar-fill" style={{ width: `${(d.value / maxClient) * 100}%` }} />
+                  </span>
+                  <span className="ov-bar-val">{d.value}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {pending.length > 0 && (
+            <div className="ov-list">
+              {pending
+                .slice()
+                .sort((a, b) => new Date(a.completed_at) - new Date(b.completed_at))
+                .slice(0, 8)
+                .map((j) => (
+                  <button key={j.id} className="ov-row" onClick={() => onOpenJob(j)}>
+                    <span>{j.client_name}</span>
+                    <span className="mono">{jcRef(j)}</span>
+                    <span className={daysAgo(j.completed_at) >= 7 ? "ov-late" : "ov-dim"}>{Math.floor(daysAgo(j.completed_at))}d</span>
+                  </button>
+                ))}
+            </div>
+          )}
+        </section>
+
+        <section className="ov-card">
+          <div className="ov-card-head ov-card-head-row">
+            <div>
+              <h2>Job card activity</h2>
+              <p>{dayLabel}</p>
+            </div>
+            <input type="date" className="ov-date" value={day} max={localISO()} onChange={(e) => setDay(e.target.value || localISO())} />
+          </div>
+
+          {[
+            {
+              key: "calls",
+              icon: "☎",
+              color: ["rgba(46,196,182,0.16)", "#2EC4B6"],
+              n: callsDay.length,
+              label: "Client calls logged",
+              rows: callsDay.map((c) => ({ id: c.id, a: c.client_name, b: callRef(c.id), c: URGENCY[c.urgency] || "", open: () => onOpenCall(c) }))
+            },
+            {
+              key: "logged",
+              icon: "▦",
+              color: ["rgba(127,178,255,0.16)", "#7FB2FF"],
+              n: logged.length,
+              label: "Job cards logged",
+              rows: logged.map((j) => ({ id: j.id, a: j.client_name, b: jcRef(j), c: j.technician_name || "", open: () => onOpenJob(j) }))
+            },
+            {
+              key: "done",
+              icon: "✓",
+              color: ["rgba(76,195,138,0.16)", "#4CC38A"],
+              n: completed.length,
+              label: "Jobs completed",
+              rows: completed.map((j) => ({ id: j.id, a: j.client_name, b: jcRef(j), c: j.signed_by || j.technician_name || "", open: () => onOpenJob(j) }))
+            },
+            {
+              key: "inv",
+              icon: "R",
+              color: ["rgba(58,134,255,0.16)", "#3A86FF"],
+              n: invoicedDay.length,
+              label: "Invoices raised",
+              rows: invoicedDay.map((d) => ({
+                id: d.id,
+                a: d.client_name,
+                b: d.number,
+                c: "R" + money(computeTotals(d.items || [], d.tax_enabled ? d.tax_rate : 0).total),
+                open: () => onOpenDoc(d)
+              }))
+            }
+          ].map((blk) => (
+            <div key={blk.key} className="ov-block">
+              <div className="ov-big">
+                <span className="ov-ico lg" style={{ background: blk.color[0], color: blk.color[1] }}>
+                  {blk.icon}
+                </span>
+                <div>
+                  <b>{blk.n}</b>
+                  <span>{blk.label}</span>
+                </div>
+              </div>
+              {blk.rows.length > 0 && (
+                <div className="ov-list">
+                  {blk.rows.map((r) => (
+                    <button key={r.id} className="ov-row" onClick={r.open}>
+                      <span>{r.a}</span>
+                      <span className="mono">{r.b}</span>
+                      <span className="ov-dim">{r.c}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+
+          <div className="ov-block">
+            <div className="ov-label">Invoices — last 14 days</div>
+            <div className="ov-chart">
+              {bars.map((b) => (
+                <div key={b.k} className="ov-col" title={`${b.label}: ${b.count} invoice${b.count === 1 ? "" : "s"} · R${money(b.total)}`}>
+                  <span className="ov-col-bar" style={{ height: `${b.total ? Math.max(4, (b.total / maxBar) * 100) : 0}%` }} />
+                </div>
+              ))}
+            </div>
+            <div className="ov-axis">
+              {bars
+                .filter((_, i) => i % 2 === 0)
+                .map((b) => (
+                  <span key={b.k}>{b.label}</span>
+                ))}
+            </div>
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
 // ---------------- App ----------------
 // A ?portal=<token> link opens the client portal instead of the staff app.
 export default function App() {
@@ -5211,7 +5540,7 @@ function StaffApp() {
       loadProposals(sessionObj.company.id);
       loadCalls(sessionObj.company.id);
       setFilter("all");
-      resetView("dashboard");
+      resetView("overview");
     } else {
       resetView("jobcards");
     }
@@ -5325,7 +5654,7 @@ function StaffApp() {
   // Technicians can only ever reach job-card screens, regardless of what
   // view state may have been left over from before.
   const effectiveView = isAdmin ? view : view.startsWith("jobcard") ? view : "jobcards";
-  const homeView = isAdmin ? "dashboard" : "jobcards";
+  const homeView = isAdmin ? "overview" : "jobcards";
   const FORM_VIEWS = ["newdoc", "jobcard-new"];
   function confirmLeave() {
     return !FORM_VIEWS.includes(viewRef.current) || confirm("Leave this page? Anything you haven't saved will be lost.");
@@ -5408,6 +5737,41 @@ function StaffApp() {
             terms: "Payment due within 14 days."
           });
         }}
+      />
+    );
+  }
+
+  if (effectiveView === "overview" && isAdmin) {
+    return (
+      <Overview
+        company={company}
+        me={session.user || null}
+        docs={docs}
+        jobCards={jobCards}
+        calls={serviceCalls}
+        retainers={retainers}
+        proposals={proposals}
+        onLogout={handleLogout}
+        onEdit={() => setView("settings")}
+        onSection={goSection}
+        onRefresh={async () => {
+          const id = company.id;
+          await Promise.all([loadDocs(id), loadJobCards(id), loadCalls(id), loadRetainers(id), loadProposals(id)]);
+        }}
+        onOpenJob={(j) => {
+          setCurrentJobCard(j);
+          setView("jobcard-view");
+        }}
+        onOpenDoc={(d) => {
+          setCurrentDoc(d);
+          setView("viewdoc");
+        }}
+        onOpenCall={(c) => {
+          setCurrentCall(c);
+          setView("call-view");
+        }}
+        onNewDoc={(type) => openNewDoc(type)}
+        onNewJob={() => openJobCardForm(null)}
       />
     );
   }
