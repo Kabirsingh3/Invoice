@@ -289,3 +289,25 @@ create policy "public insert service_calls" on service_calls for insert with che
 create policy "public update service_calls" on service_calls for update using (true);
 create policy "public delete service_calls" on service_calls for delete using (true);
 grant select, insert, update, delete on service_calls to anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- MIGRATION: Job progress — technician taps "On site" (time + optional GPS),
+-- then completes the job with work done, spares used and signatures.
+-- Safe to run multiple times.
+-- ---------------------------------------------------------------------
+alter table job_cards add column if not exists arrived_at timestamptz;
+alter table job_cards add column if not exists arrived_lat double precision;
+alter table job_cards add column if not exists arrived_lng double precision;
+alter table job_cards add column if not exists completed_at timestamptz;
+alter table job_cards add column if not exists work_done text default '';
+alter table job_cards add column if not exists tech_signature text;
+alter table job_cards add column if not exists signed_by text default '';
+alter table job_cards add column if not exists client_signature text;
+alter table job_cards add column if not exists client_sign_name text default '';
+
+-- ---------------------------------------------------------------------
+-- MIGRATION: Job time stamps on/off per company, and admin time corrections.
+-- ---------------------------------------------------------------------
+alter table companies add column if not exists use_job_progress boolean not null default true;
+alter table job_cards add column if not exists times_edited boolean not null default false;
+alter table job_cards add column if not exists times_edited_by text default '';

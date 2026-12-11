@@ -448,3 +448,29 @@ a.btn{text-decoration:none;}
 .signed-box.on .switch.on{background:#2E7D4F;}
 .portal-wa-sm{background:#1FA855;border-color:#1FA855;}
 .portal-wa-sm:hover{background:#178A45;border-color:#178A45;}
+
+/* ---------- Job progress & sign-off ---------- */
+.progress-box{margin-bottom:16px;}
+.progress-box.live{border-color:#E08A00;box-shadow:inset 4px 0 0 #E08A00;}
+.progress-box.done{border-color:#2E7D4F;box-shadow:inset 4px 0 0 #2E7D4F;}
+.progress-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;}
+.progress-big{width:100%;min-height:54px;font-size:17px;margin-top:14px;}
+.progress-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:14px;}
+.progress-grid div{background:var(--paper-alt);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;}
+.progress-grid span{font-size:12px;color:var(--ink-soft);}
+.progress-grid b{font-size:14px;}
+.sig-row{display:flex;gap:14px;flex-wrap:wrap;margin-top:14px;}
+.sig-row div{display:flex;flex-direction:column;gap:4px;}
+.sig-row img{width:180px;height:60px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;}
+.sig-row span{font-size:12.5px;color:var(--ink-soft);}
+.complete-form{margin-top:14px;}
+.sig{position:relative;margin-top:6px;}
+.sig-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;}
+.sig-head label{font-size:13px;font-weight:500;}
+.sig-pad{display:block;width:100%;height:150px;background:#fff;border:1.5px dashed var(--line-strong);border-radius:10px;touch-action:none;cursor:crosshair;}
+.sig-hint{position:absolute;left:0;right:0;top:50%;margin-top:14px;text-align:center;color:#9AA4AF;font-size:13px;pointer-events:none;}
+.spare-row{display:grid;grid-template-columns:1fr 70px 34px;gap:8px;margin-bottom:8px;align-items:center;}
+.spare-row input{width:100%;padding:10px 11px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;}
+.time-editor{margin-top:14px;padding:12px;border-radius:10px;background:var(--paper-alt);}
+.time-editor .field{margin-bottom:10px;}
+.edited-note{margin:10px 0 0;font-style:italic;}

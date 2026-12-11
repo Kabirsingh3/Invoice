@@ -565,7 +565,19 @@ async function downloadJobCardPdf(jobCard, company) {
       y += 14 + lines.length * 11 + 16;
     }
 
+    if (jobCard.arrived_at || jobCard.completed_at) {
+      const fmt = (iso) =>
+        iso ? new Date(iso).toLocaleString("en-ZA", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+      let times = `On site: ${fmt(jobCard.arrived_at)}     Completed: ${fmt(jobCard.completed_at)}`;
+      if (jobCard.arrived_at && jobCard.completed_at) {
+        const mins = Math.max(0, Math.round((new Date(jobCard.completed_at) - new Date(jobCard.arrived_at)) / 60000));
+        times += `     Time on site: ${Math.floor(mins / 60) ? Math.floor(mins / 60) + " h " : ""}${mins % 60} min`;
+      }
+      if (jobCard.times_edited) times += `\n(Times adjusted by ${jobCard.times_edited_by || "the office"})`;
+      section("Attendance", times);
+    }
     section("Job description", jobCard.description);
+    section("Work done", jobCard.work_done);
 
     // Spares used — description and quantity only, no prices
     pdf.setFont("helvetica", "bold");
@@ -607,13 +619,24 @@ async function downloadJobCardPdf(jobCard, company) {
     const colW = (contentW - 40) / 2;
     pdf.setDrawColor(...LINE);
     pdf.setLineWidth(0.75);
-    [["Technician signature", marginX], ["Client signature", marginX + colW + 40]].forEach(([label, x]) => {
+    const signedDate = jobCard.completed_at
+      ? new Date(jobCard.completed_at).toLocaleString("en-ZA", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+      : "";
+    [
+      ["Technician signature", marginX, jobCard.tech_signature, jobCard.signed_by || jobCard.technician_name],
+      ["Client signature", marginX + colW + 40, jobCard.client_signature, jobCard.client_sign_name]
+    ].forEach(([label, x, sig, who]) => {
+      if (sig) {
+        try {
+          pdf.addImage(sig, "PNG", x, y - 46, 140, 44, undefined, "FAST");
+        } catch (e) {}
+      }
       pdf.line(x, y, x + colW, y);
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(8.5);
       pdf.setTextColor(...INK_SOFT);
-      pdf.text(label, x, y + 13);
-      pdf.text("Date:", x, y + 27);
+      pdf.text(who && sig ? `${label} · ${who}` : label, x, y + 13);
+      pdf.text(sig && signedDate ? `Date: ${signedDate}` : "Date:", x, y + 27);
     });
 
     // Photos: two per row on their own page(s) after the sign-off section.
@@ -1549,6 +1572,7 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
   const [tagline, setTagline] = useState(company.tagline || "");
   const [website, setWebsite] = useState(company.website || "");
   const [showWebsite, setShowWebsite] = useState(!!company.show_website);
+  const [useProgress, setUseProgress] = useState(company.use_job_progress !== false);
   const [showReg, setShowReg] = useState(!!company.show_reg_number);
   const [saving, setSaving] = useState(false);
 
@@ -1572,7 +1596,8 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
         // Only sent once the tagline column exists (or a tagline is typed), so
         // Settings keeps saving before the SQL has been run.
         ...("tagline" in company || tagline.trim() ? { tagline: tagline.trim() } : {}),
-        ...("website" in company || website.trim() || showWebsite ? { website: website.trim(), show_website: showWebsite } : {})
+        ...("website" in company || website.trim() || showWebsite ? { website: website.trim(), show_website: showWebsite } : {}),
+        ...("use_job_progress" in company || !useProgress ? { use_job_progress: useProgress } : {})
       })
       .eq("id", company.id)
       .select()
@@ -1582,7 +1607,7 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
       alert(
         "Couldn't save: " +
           error.message +
-          (/reg_number|tagline|website/.test(error.message) ? "\n\nRun the latest SQL in Supabase first." : "")
+          (/reg_number|tagline|website|use_job_progress/.test(error.message) ? "\n\nRun the latest SQL in Supabase first." : "")
       );
       return;
     }
@@ -1673,6 +1698,24 @@ function Settings({ company, onSaved, onCancel, onLogout }) {
               />
             </div>
           )}
+        </div>
+        <div className="form-section reg-box">
+          <div className="switch-row">
+            <div>
+              <div className="switch-title">Job time stamps</div>
+              <div className="hint" style={{ margin: 0 }}>Technicians tap “On site” and sign off jobs with the time recorded</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={useProgress}
+              aria-label="Job time stamps"
+              className={`switch${useProgress ? " on" : ""}`}
+              onClick={() => setUseProgress((v) => !v)}
+            >
+              <span />
+            </button>
+          </div>
         </div>
         <h3 style={{ fontSize: "12.5px", textTransform: "uppercase", letterSpacing: "0.5px", color: "var(--ink-soft)", margin: "22px 0 12px", fontWeight: 600 }}>
           Banking details (shown on every quote &amp; invoice)
@@ -2686,22 +2729,35 @@ function JobCardForm({ company, technician, initial, prefill, assignOptions, onC
 }
 
 // ---------------- Job card list ----------------
-function JobCardList({ company, jobCards, isAdmin, onLogout, onEdit, onNew, onOpen, onSection }) {
+function JobCardList({ company, jobCards, isAdmin, me, onLogout, onEdit, onNew, onOpen, onSection }) {
+  const [mine, setMine] = useState(!isAdmin && !!me);
+  const shown = mine && me ? jobCards.filter((jc) => jc.technician_id === me.id) : jobCards;
   return (
     <>
       <Topbar company={company} onLogout={onLogout} onEdit={isAdmin ? onEdit : undefined} />
       <div className="container">
         {isAdmin && <AdminTabs active="jobcards" onChange={onSection} />}
         <div className="toolbar">
-          <div />
+          {me ? (
+            <div className="filters">
+              <button className={`chip${mine ? " active" : ""}`} onClick={() => setMine(true)}>
+                My jobs
+              </button>
+              <button className={`chip${!mine ? " active" : ""}`} onClick={() => setMine(false)}>
+                All
+              </button>
+            </div>
+          ) : (
+            <div />
+          )}
           <button className="btn btn-primary" onClick={onNew}>
             + New job card
           </button>
         </div>
-        {jobCards.length === 0 ? (
+        {shown.length === 0 ? (
           <div className="empty-state">
-            <div className="big">No job cards yet</div>
-            <div>Create the first one for {company.name}.</div>
+            <div className="big">{mine ? "No jobs assigned to you" : "No job cards yet"}</div>
+            <div>{mine ? "Jobs the office assigns to you will show here." : `Create the first one for ${company.name}.`}</div>
           </div>
         ) : (
           <div className="doclist-wrap">
@@ -2716,9 +2772,13 @@ function JobCardList({ company, jobCards, isAdmin, onLogout, onEdit, onNew, onOp
                 </tr>
               </thead>
               <tbody>
-                {jobCards
+                {shown
                   .slice()
-                  .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+                  .sort((a, b) => {
+                    // Unfinished jobs first, newest first within each group.
+                    const done = (x) => (x.completed_at ? 1 : 0);
+                    return done(a) - done(b) || new Date(b.created_at) - new Date(a.created_at);
+                  })
                   .map((jc) => (
                     <tr key={jc.id} className="row" onClick={() => onOpen(jc)}>
                       <td>{jc.client_name}</td>
@@ -2729,7 +2789,11 @@ function JobCardList({ company, jobCards, isAdmin, onLogout, onEdit, onNew, onOp
                           {jc.status}
                         </span>
                       </td>
-                      <td>{jc.photos?.length ? `${jc.photos.length} photo${jc.photos.length > 1 ? "s" : ""}` : ""}</td>
+                      <td>
+                        {company.use_job_progress !== false && (
+                          <span className={`status-pill ${STAGE_PILL[jobStage(jc)]}`}>{STAGE_LABEL[jobStage(jc)]}</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
               </tbody>
@@ -2851,7 +2915,418 @@ function ReceiptsPanel({ company, jobCard, onChanged }) {
 }
 
 // ---------------- Job card detail view ----------------
-function JobCardView({ company, jobCard, isAdmin, onBack, onLogout, onEdit, onEditCard, onDeleted, onConvert, onChanged, subtitle }) {
+// ---------------- Job progress: on site → complete & sign off ----------------
+function fmtTime(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("en-ZA", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+function fmtDuration(fromIso, toIso) {
+  if (!fromIso || !toIso) return "";
+  const mins = Math.max(0, Math.round((new Date(toIso) - new Date(fromIso)) / 60000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+function jobStage(jc) {
+  if (jc.completed_at) return "completed";
+  if (jc.arrived_at) return "on_site";
+  return "assigned";
+}
+const STAGE_LABEL = { assigned: "Assigned", on_site: "On site", completed: "Completed" };
+const STAGE_PILL = { assigned: "status-draft", on_site: "status-converted", completed: "status-paid" };
+
+// Finger/mouse signature box. Gives back a PNG data URL, or "" when cleared.
+function SignaturePad({ value, onChange, label }) {
+  const ref = useRef(null);
+  const drawing = useRef(false);
+  const last = useRef(null);
+  const [hasInk, setHasInk] = useState(!!value);
+
+  useEffect(() => {
+    const c = ref.current;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = c.clientWidth;
+    const h = c.clientHeight;
+    c.width = w * dpr;
+    c.height = h * dpr;
+    const ctx = c.getContext("2d");
+    ctx.scale(dpr, dpr);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
+    if (value) {
+      const img = new Image();
+      img.onload = () => ctx.drawImage(img, 0, 0, w, h);
+      img.src = value;
+    }
+  }, []);
+
+  function pos(e) {
+    const r = ref.current.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  function down(e) {
+    e.preventDefault();
+    ref.current.setPointerCapture(e.pointerId);
+    drawing.current = true;
+    last.current = pos(e);
+  }
+  function move(e) {
+    if (!drawing.current) return;
+    e.preventDefault();
+    const p = pos(e);
+    const ctx = ref.current.getContext("2d");
+    ctx.strokeStyle = "#10293D";
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(last.current.x, last.current.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    last.current = p;
+    if (!hasInk) setHasInk(true);
+  }
+  function up() {
+    if (!drawing.current) return;
+    drawing.current = false;
+    onChange(ref.current.toDataURL("image/png"));
+  }
+  function clear() {
+    const c = ref.current;
+    const ctx = c.getContext("2d");
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.restore();
+    setHasInk(false);
+    onChange("");
+  }
+  return (
+    <div className="sig">
+      <div className="sig-head">
+        <label>{label}</label>
+        <button type="button" className="btn btn-sm btn-quiet" onClick={clear}>
+          Clear
+        </button>
+      </div>
+      <canvas
+        ref={ref}
+        className="sig-pad"
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={up}
+        onPointerLeave={up}
+      />
+      {!hasInk && <div className="sig-hint">Sign here with your finger</div>}
+    </div>
+  );
+}
+
+function getPosition() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+    );
+  });
+}
+
+async function syncCallStatus(jobCard, status) {
+  if (!jobCard.service_call_id) return;
+  try {
+    await supabase.from("service_calls").update({ status, updated_at: new Date().toISOString() }).eq("id", jobCard.service_call_id);
+  } catch (e) {}
+}
+
+function JobProgress({ jobCard, canAct, isAdmin, me, onChanged }) {
+  const stage = jobStage(jobCard);
+  const [busy, setBusy] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [workDone, setWorkDone] = useState(jobCard.work_done || "");
+  const [spares, setSpares] = useState(jobCard.spares_used?.length ? jobCard.spares_used : [{ desc: "", qty: 1, price: 0 }]);
+  const [techSig, setTechSig] = useState("");
+  const [clientName, setClientName] = useState(jobCard.client_sign_name || "");
+  const [clientSig, setClientSig] = useState("");
+  const [err, setErr] = useState("");
+  const [, tick] = useState(0);
+  const [editingTimes, setEditingTimes] = useState(false);
+  const toLocal = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+  const [arrivedEdit, setArrivedEdit] = useState(toLocal(jobCard.arrived_at));
+  const [completedEdit, setCompletedEdit] = useState(toLocal(jobCard.completed_at));
+
+  async function saveTimes() {
+    const a = arrivedEdit ? new Date(arrivedEdit).toISOString() : null;
+    const c = completedEdit ? new Date(completedEdit).toISOString() : null;
+    if (a && c && new Date(c) < new Date(a)) {
+      alert("The completed time can't be before the on-site time.");
+      return;
+    }
+    if (c && !jobCard.tech_signature && !confirm("This job hasn't been signed off by the technician. Mark it completed anyway?")) return;
+    setBusy(true);
+    const data = await update({
+      arrived_at: a,
+      completed_at: c,
+      times_edited: true,
+      times_edited_by: me ? me.name : "Admin"
+    });
+    setBusy(false);
+    if (data) {
+      setEditingTimes(false);
+      await syncCallStatus(data, c ? "done" : a ? "in_progress" : "assigned");
+    }
+  }
+
+  const editedNote = jobCard.times_edited ? (
+    <p className="hint edited-note">Times adjusted by {jobCard.times_edited_by || "the office"}.</p>
+  ) : null;
+
+  const timeEditor =
+    isAdmin && editingTimes ? (
+      <div className="time-editor">
+        <div className="field-row">
+          <div className="field">
+            <label>On site</label>
+            <input type="datetime-local" value={arrivedEdit} onChange={(e) => setArrivedEdit(e.target.value)} />
+          </div>
+          <div className="field">
+            <label>Completed</label>
+            <input type="datetime-local" value={completedEdit} onChange={(e) => setCompletedEdit(e.target.value)} />
+          </div>
+        </div>
+        <p className="hint" style={{ marginTop: 0 }}>Leave a box empty to clear that time. Changes are marked as adjusted by you.</p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button className="btn btn-sm btn-primary" disabled={busy} onClick={saveTimes}>
+            {busy ? "Saving…" : "Save times"}
+          </button>
+          <button className="btn btn-sm btn-quiet" onClick={() => setEditingTimes(false)}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  const editTimesBtn =
+    isAdmin && !editingTimes ? (
+      <button className="btn btn-sm btn-quiet" onClick={() => setEditingTimes(true)}>
+        Edit times
+      </button>
+    ) : null;
+
+  useEffect(() => {
+    if (stage !== "on_site") return;
+    const t = setInterval(() => tick((x) => x + 1), 60000);
+    return () => clearInterval(t);
+  }, [stage]);
+
+  async function update(fields) {
+    const { data, error } = await supabase.from("job_cards").update(fields).eq("id", jobCard.id).select().single();
+    if (error) {
+      alert(
+        "Couldn't save: " +
+          error.message +
+          (/arrived_at|completed_at|work_done|signature/.test(error.message) ? "\n\nRun the latest job-progress SQL in Supabase first." : "")
+      );
+      return null;
+    }
+    onChanged(data);
+    return data;
+  }
+
+  async function onSite() {
+    setBusy(true);
+    const where = await getPosition();
+    const data = await update({
+      arrived_at: new Date().toISOString(),
+      arrived_lat: where ? where.lat : null,
+      arrived_lng: where ? where.lng : null
+    });
+    if (data) await syncCallStatus(data, "in_progress");
+    setBusy(false);
+  }
+
+  async function signOff() {
+    setErr("");
+    if (!workDone.trim()) return setErr("Please describe the work done.");
+    if (!techSig) return setErr("Please sign as the technician.");
+    setBusy(true);
+    const used = spares
+      .filter((it) => (it.desc || "").trim() !== "")
+      .map((it) => ({ desc: it.desc.trim(), qty: Number(it.qty) || 0, price: Number(it.price) || 0 }));
+    const data = await update({
+      work_done: workDone.trim(),
+      spares_used: used,
+      tech_signature: techSig,
+      signed_by: me ? me.name : jobCard.technician_name || "",
+      client_sign_name: clientName.trim(),
+      client_signature: clientSig || null,
+      completed_at: new Date().toISOString()
+    });
+    if (data) {
+      await syncCallStatus(data, "done");
+      setCompleting(false);
+    }
+    setBusy(false);
+  }
+
+  async function reopen() {
+    if (!confirm("Reopen this job? The sign-off and completion time will be cleared.")) return;
+    const data = await update({ completed_at: null, tech_signature: null, client_signature: null });
+    if (data) await syncCallStatus(data, "in_progress");
+  }
+
+  if (stage === "completed") {
+    return (
+      <div className="form-section progress-box done">
+        <div className="progress-top">
+          <span className={`status-pill ${STAGE_PILL.completed}`}>Completed</span>
+          {isAdmin && (
+            <div style={{ display: "flex", gap: 4 }}>
+              {editTimesBtn}
+              <button className="btn btn-sm btn-quiet" onClick={reopen}>
+                Reopen
+              </button>
+            </div>
+          )}
+        </div>
+        {timeEditor}
+        <div className="progress-grid">
+          <div>
+            <span>On site</span>
+            <b>{fmtTime(jobCard.arrived_at)}</b>
+          </div>
+          <div>
+            <span>Completed</span>
+            <b>{fmtTime(jobCard.completed_at)}</b>
+          </div>
+          {jobCard.arrived_at && (
+            <div>
+              <span>Time on site</span>
+              <b>{fmtDuration(jobCard.arrived_at, jobCard.completed_at)}</b>
+            </div>
+          )}
+        </div>
+        {editedNote}
+        <div className="sig-row">
+          {jobCard.tech_signature && (
+            <div>
+              <img src={jobCard.tech_signature} alt="Technician signature" />
+              <span>{jobCard.signed_by || jobCard.technician_name || "Technician"}</span>
+            </div>
+          )}
+          {jobCard.client_signature && (
+            <div>
+              <img src={jobCard.client_signature} alt="Client signature" />
+              <span>{jobCard.client_sign_name || "Client"}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (stage === "assigned") {
+    return (
+      <div className="form-section progress-box">
+        <div className="progress-top">
+          <span className={`status-pill ${STAGE_PILL.assigned}`}>Assigned{jobCard.technician_name ? ` to ${jobCard.technician_name}` : ""}</span>
+          {editTimesBtn}
+        </div>
+        {timeEditor}
+        {canAct ? (
+          <>
+            <button className="btn btn-primary progress-big" disabled={busy} onClick={onSite}>
+              {busy ? "Saving…" : "I'm on site"}
+            </button>
+            <p className="hint" style={{ marginBottom: 0 }}>Tap when you arrive. It records the time (and your location if your phone allows).</p>
+          </>
+        ) : (
+          <p className="hint" style={{ margin: "8px 0 0" }}>Waiting for the technician to arrive on site.</p>
+        )}
+      </div>
+    );
+  }
+
+  // on site
+  return (
+    <div className="form-section progress-box live">
+      <div className="progress-top">
+        <span className={`status-pill ${STAGE_PILL.on_site}`}>On site</span>
+        <span className="hint" style={{ margin: 0 }}>
+          since {fmtTime(jobCard.arrived_at)} · {fmtDuration(jobCard.arrived_at, new Date().toISOString())}
+        </span>
+        {editTimesBtn}
+      </div>
+      {timeEditor}
+      {editedNote}
+      {!canAct ? (
+        <p className="hint" style={{ margin: "8px 0 0" }}>The technician is working on this job.</p>
+      ) : !completing ? (
+        <button className="btn btn-primary progress-big" onClick={() => setCompleting(true)}>
+          Complete job
+        </button>
+      ) : (
+        <div className="complete-form">
+          <div className="field">
+            <label>Work done</label>
+            <textarea rows={4} value={workDone} onChange={(e) => setWorkDone(e.target.value)} placeholder="What you found and what you did" />
+          </div>
+          <div className="field">
+            <label>Spares used</label>
+            {spares.map((it, i) => (
+              <div key={i} className="spare-row">
+                <input
+                  value={it.desc}
+                  placeholder="e.g. 15mm drain valve"
+                  onChange={(e) => setSpares(spares.map((x, j) => (j === i ? { ...x, desc: e.target.value } : x)))}
+                />
+                <input
+                  type="number"
+                  min="0"
+                  inputMode="decimal"
+                  value={it.qty}
+                  aria-label="Quantity"
+                  onChange={(e) => setSpares(spares.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))}
+                />
+                <button type="button" className="rm-btn" aria-label="Remove" onClick={() => setSpares(spares.length > 1 ? spares.filter((_, j) => j !== i) : [{ desc: "", qty: 1, price: 0 }])}>
+                  ×
+                </button>
+              </div>
+            ))}
+            <button type="button" className="add-row-btn" onClick={() => setSpares([...spares, { desc: "", qty: 1, price: 0 }])}>
+              + Add spare
+            </button>
+          </div>
+          <SignaturePad label={`Technician signature${me ? ` (${me.name})` : ""}`} value="" onChange={setTechSig} />
+          <div className="field" style={{ marginTop: 14 }}>
+            <label>Client name (optional)</label>
+            <input value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Person on site who checked the work" />
+          </div>
+          <SignaturePad label="Client signature (optional)" value="" onChange={setClientSig} />
+          {err && <div className="error-msg" style={{ marginTop: 12 }}>{err}</div>}
+          <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
+            <button className="btn btn-primary" disabled={busy} onClick={signOff}>
+              {busy ? "Saving…" : "Sign off job"}
+            </button>
+            <button className="btn btn-quiet" onClick={() => setCompleting(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function JobCardView({ company, jobCard, isAdmin, me, onBack, onLogout, onEdit, onEditCard, onDeleted, onConvert, onChanged, subtitle }) {
   const [pdfBusy, setPdfBusy] = useState(false);
   async function downloadPdfClick() {
     setPdfBusy(true);
@@ -2944,6 +3419,17 @@ function JobCardView({ company, jobCard, isAdmin, onBack, onLogout, onEdit, onEd
           </div>
         </div>
 
+        {company.use_job_progress !== false && (
+        <JobProgress
+          key={jobCard.id + (jobCard.completed_at || "") + (jobCard.arrived_at || "")}
+          jobCard={jobCard}
+          isAdmin={isAdmin}
+          me={me}
+          canAct={isAdmin || (me && jobCard.technician_id === me.id)}
+          onChanged={onChanged}
+        />
+        )}
+
         <div className="sheet">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 22 }}>
             <div>
@@ -2959,6 +3445,13 @@ function JobCardView({ company, jobCard, isAdmin, onBack, onLogout, onEdit, onEd
             <div className="sheet-billto" style={{ marginBottom: 20 }}>
               <div className="label">Description</div>
               <div className="addr">{jobCard.description}</div>
+            </div>
+          )}
+
+          {jobCard.work_done && (
+            <div className="sheet-billto" style={{ marginBottom: 20 }}>
+              <div className="label">Work done</div>
+              <div className="addr">{jobCard.work_done}</div>
             </div>
           )}
 
@@ -5227,6 +5720,7 @@ function StaffApp() {
         company={company}
         jobCard={currentJobCard}
         isAdmin={isAdmin}
+        me={session.user || null}
         subtitle={roleSubtitle}
         onLogout={handleLogout}
         onEdit={() => setView("settings")}
@@ -5265,6 +5759,7 @@ function StaffApp() {
         company={company}
         jobCards={jobCards}
         isAdmin={isAdmin}
+        me={session.user || null}
         onLogout={handleLogout}
         onEdit={() => setView("settings")}
         onSection={goSection}
