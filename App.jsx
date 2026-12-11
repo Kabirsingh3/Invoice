@@ -5174,6 +5174,24 @@ function Overview({ company, me, docs, jobCards, calls, retainers, proposals, on
   const unpaid = docs.filter((d) => d.type === "invoice" && d.status === "sent");
   const unpaidTotal = unpaid.reduce((s, d) => s + computeTotals(d.items || [], d.tax_enabled ? d.tax_rate : 0).total, 0);
   const quotesWaiting = docs.filter((d) => d.type === "quote" && d.status === "sent");
+  // Quotes: active = draft/sent and still valid; expired = draft/sent past "valid until";
+  // invoiced = turned into an invoice.
+  const today = localISO();
+  const quotes = docs.filter((d) => d.type === "quote");
+  const openQuote = (q) => q.status === "draft" || q.status === "sent";
+  const qActive = quotes.filter((q) => openQuote(q) && (!q.due_date || q.due_date >= today));
+  const qExpired = quotes.filter((q) => openQuote(q) && q.due_date && q.due_date < today);
+  const qAccepted = quotes.filter((q) => q.status === "accepted");
+  const qInvoiced = quotes.filter((q) => q.status === "converted");
+  const qDeclined = quotes.filter((q) => q.status === "declined");
+  const qValue = (list) => list.reduce((sum, q) => sum + computeTotals(q.items || [], q.tax_enabled ? q.tax_rate : 0).total, 0);
+  const quoteSlices = [
+    { label: "Active", value: qActive.length, color: "#3A86FF" },
+    { label: "Expired", value: qExpired.length, color: "#FF7A6E" },
+    { label: "Accepted", value: qAccepted.length, color: "#F0A836" },
+    { label: "Invoiced", value: qInvoiced.length, color: "#4CC38A" },
+    { label: "Declined", value: qDeclined.length, color: "#9BA7B5" }
+  ].filter((d) => d.value > 0);
   const activeRet = retainers.filter((r) => r.status === "active");
   const retIncome = activeRet.reduce((s, r) => s + Number(r.monthly_fee || 0), 0);
 
@@ -5265,6 +5283,73 @@ function Overview({ company, me, docs, jobCards, calls, retainers, proposals, on
 
         <section className="ov-card">
           <div className="ov-card-head">
+            <h2>Quotes</h2>
+            <p>
+              {quotes.length} quote{quotes.length === 1 ? "" : "s"} in total
+            </p>
+          </div>
+          <div className="ov-qgrid">
+            <button className="ov-q" onClick={() => onSection("documents")}>
+              <span className="ov-q-dot" style={{ background: "#3A86FF" }} />
+              <b>{qActive.length}</b>
+              <span>Active</span>
+              <small>R{money(qValue(qActive))}</small>
+            </button>
+            <button className="ov-q" onClick={() => onSection("documents")}>
+              <span className="ov-q-dot" style={{ background: "#FF7A6E" }} />
+              <b>{qExpired.length}</b>
+              <span>Expired</span>
+              <small>R{money(qValue(qExpired))}</small>
+            </button>
+            <button className="ov-q" onClick={() => onSection("documents")}>
+              <span className="ov-q-dot" style={{ background: "#4CC38A" }} />
+              <b>{qInvoiced.length}</b>
+              <span>Invoiced</span>
+              <small>R{money(qValue(qInvoiced))}</small>
+            </button>
+          </div>
+          {quoteSlices.length > 0 && (
+            <div className="ov-panel ov-donut-row">
+              <Donut data={quoteSlices} />
+              <div>
+                <div className="ov-label">Quotes by status</div>
+                {quoteSlices.map((d) => (
+                  <div key={d.label} className="ov-legend">
+                    <i style={{ background: d.color }} /> {d.label} <b>{d.value}</b>
+                  </div>
+                ))}
+                {quotes.length > 0 && (
+                  <div className="hint" style={{ margin: "8px 0 0" }}>
+                    Win rate: <b style={{ color: "var(--ink)" }}>{Math.round(((qAccepted.length + qInvoiced.length) / quotes.length) * 100)}%</b>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {qExpired.length > 0 && (
+            <>
+              <div className="ov-label" style={{ padding: "4px 18px 0" }}>
+                Expired — follow up
+              </div>
+              <div className="ov-list">
+                {qExpired
+                  .slice()
+                  .sort((a, b) => (b.due_date || "").localeCompare(a.due_date || ""))
+                  .slice(0, 6)
+                  .map((q) => (
+                    <button key={q.id} className="ov-row" onClick={() => onOpenDoc(q)}>
+                      <span>{q.client_name}</span>
+                      <span className="mono">{q.number}</span>
+                      <span className="ov-late">{fmtDate(q.due_date)}</span>
+                    </button>
+                  ))}
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="ov-card">
+          <div className="ov-card-head">
             <h2>Pending invoice</h2>
             <p>Completed job cards not invoiced yet</p>
           </div>
@@ -5296,8 +5381,8 @@ function Overview({ company, me, docs, jobCards, calls, retainers, proposals, on
             </div>
             <div>
               <span className="ov-ico" style={{ background: "rgba(155,167,181,0.16)", color: "#9BA7B5" }}>?</span>
-              <b>{quotesWaiting.length}</b>
-              <span>Quotes awaiting reply</span>
+              <b>{qAccepted.length}</b>
+              <span>Quotes accepted, not invoiced</span>
             </div>
             <div>
               <span className="ov-ico" style={{ background: "rgba(185,140,255,0.16)", color: "#B98CFF" }}>✎</span>
